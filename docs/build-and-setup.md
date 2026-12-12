@@ -13,8 +13,8 @@ From an x64 Developer PowerShell, with the official DXC archive extracted, run:
 $env:DXC = 'C:\Tools\dxc_2026_11_26\bin\x64\dxc.exe'
 cargo xtask policy
 cargo build --release --locked --target x86_64-pc-windows-msvc --bin RDNANative
-cargo test --release --locked -p larp-gpu --lib host::flight_hazards::
-cargo test --release --locked -p rdna-native --lib
+cargo test --release --locked --target x86_64-pc-windows-msvc -p larp-gpu --lib host::flight_hazards::
+cargo test --release --locked --target x86_64-pc-windows-msvc -p rdna-native --lib
 ```
 
 The resulting executable is `target\x86_64-pc-windows-msvc\release\RDNANative.exe`.

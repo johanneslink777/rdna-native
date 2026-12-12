@@ -57,7 +57,7 @@ allowed = {
     "msvcrt.dll", "ntdll.dll", "ole32.dll", "oleaut32.dll", "psapi.dll",
     "rpcrt4.dll", "secur32.dll", "setupapi.dll", "shcore.dll",
     "shell32.dll", "shlwapi.dll", "synchronization.dll", "ucrtbase.dll",
-    "user32.dll", "uxtheme.dll", "winmm.dll", "wintrust.dll",
+    "user32.dll", "uxtheme.dll", "wintrust.dll",
     "ws2_32.dll", "xinput1_4.dll",
 }
 imports = []
@@ -68,6 +68,7 @@ while True:
         break
     dll = read_cstr(rva_to_off(name_rva)).lower()
     imports.append(dll)
+    assert dll != "winmm.dll", "WinMM must be delay-loaded so launch can resolve the System32 copy"
     # The C runtime is linked in (`.cargo/config.toml`): an import of the Visual C++
     # redistributable's DLLs would end the program at once (0xC0000135) where it is not installed.
     assert not dll.startswith(("vcruntime", "msvcp")), f"Visual C++ redistributable import (crt-static lost?): {dll}"

@@ -24,6 +24,9 @@ fn main() {
     if target_env.as_deref() == Ok("msvc") {
         println!("cargo:rustc-link-arg-bins=/EXPORT:D3D12SDKVersion,DATA");
         println!("cargo:rustc-link-arg-bins=/EXPORT:D3D12SDKPath,DATA");
+        // Let the launch path load WinMM explicitly from System32 before
+        // the first timer call resolves its delayed import.
+        println!("cargo:rustc-link-arg-bins=/DELAYLOAD:winmm.dll");
         // Windows reads `D3D12SDKVersion` when `d3d12.dll` is loaded: on
         // its first use, after `agility::choose` set it at startup.
         println!("cargo:rustc-link-arg-bins=/DELAYLOAD:d3d12.dll");

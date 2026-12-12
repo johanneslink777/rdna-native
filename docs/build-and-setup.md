@@ -4,13 +4,14 @@
 
 Install Visual Studio Build Tools with the C++ workload and Windows SDK, rustup, and Microsoft DXC.
 The repository pins Rust in `rust-toolchain.toml` and dependency versions in `Cargo.lock`.
-CI uses Microsoft DXC v1.10.2611, archive `dxc_2026_11_26.zip`, and verifies SHA-256
-`c3a3a2ae487b80907671eb2b141749a875fe316f50de228d1bf20eb96374f113`.
+CI uses Microsoft DXC v1.9.2602, archive `dxc_2026_02_20.zip`, and verifies SHA-256
+`a1e89031421cf3c1fca6627766ab3020ca4f962ac7e2caa7fab2b33a8436151e`. This compiler shares
+the `21d28f727` revision and DXIL validator version 1.9 with the MiniXS control build.
 
 From an x64 Developer PowerShell, with the official DXC archive extracted, run:
 
 ```powershell
-$env:DXC = 'C:\Tools\dxc_2026_11_26\bin\x64\dxc.exe'
+$env:DXC = 'C:\Tools\dxc_2026_02_20\bin\x64\dxc.exe'
 cargo xtask policy
 cargo build --release --locked --target x86_64-pc-windows-msvc --bin RDNANative
 cargo test --release --locked --target x86_64-pc-windows-msvc -p larp-gpu --lib host::flight_hazards::

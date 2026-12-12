@@ -29,14 +29,16 @@ jobs:
         run: |
           $zip = Join-Path $env:RUNNER_TEMP 'dxc.zip'
           $directory = Join-Path $env:RUNNER_TEMP 'dxc'
-          $expected = 'c3a3a2ae487b80907671eb2b141749a875fe316f50de228d1bf20eb96374f113'
-          Invoke-WebRequest 'https://github.com/microsoft/DirectXShaderCompiler/releases/download/v1.10.2611/dxc_2026_11_26.zip' -OutFile $zip
+          $expected = 'a1e89031421cf3c1fca6627766ab3020ca4f962ac7e2caa7fab2b33a8436151e'
+          Invoke-WebRequest 'https://github.com/microsoft/DirectXShaderCompiler/releases/download/v1.9.2602/dxc_2026_02_20.zip' -OutFile $zip
           if ((Get-FileHash $zip -Algorithm SHA256).Hash -ne $expected) { throw 'DXC checksum mismatch' }
           Expand-Archive $zip $directory
           $dxc = Get-ChildItem $directory -Filter 'dxc.exe' -Recurse |
             Where-Object { $_.FullName -match '\\bin\\x64\\dxc\.exe$' } |
             Select-Object -First 1
           if (!$dxc) { throw 'DXC archive does not contain the Windows x64 compiler' }
+          # Rebuild replacement DXIL even if the CI cache has output from a different compiler.
+          if (Test-Path target/shader-replace) { Remove-Item -Recurse -Force target/shader-replace }
           "DXC=$($dxc.FullName)" >> $env:GITHUB_ENV
       - name: Source and dependency policy
         run: cargo xtask policy

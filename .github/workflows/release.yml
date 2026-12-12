@@ -45,14 +45,13 @@ jobs:
       - name: Build Windows x64 alpha
         env:
           RDNA_GIT_SHA: ${{ github.sha }}
-        run: cargo build --release --locked --target x86_64-pc-windows-msvc --bin RDNANative
-      - name: Run flight hazard and compatibility tests
         shell: pwsh
-        run: |
-          cargo test --release --locked --target x86_64-pc-windows-msvc -p larp-gpu --lib host::flight_hazards::
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          cargo test --release --locked --target x86_64-pc-windows-msvc -p rdna-native --lib
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+        run: .\scripts\Dev.ps1 Build -Release -DxcPath $env:DXC
+      - name: Run flight hazard and compatibility tests
+        env:
+          RDNA_GIT_SHA: ${{ github.sha }}
+        shell: pwsh
+        run: .\scripts\Dev.ps1 Test -Release -DxcPath $env:DXC
       - name: Verify and package
         shell: pwsh
         run: |

@@ -18,7 +18,7 @@ The reference preset is Series X, 2560×1440 output, FSR, and hardware RT on. Us
 
 ## Develop
 
-The [architecture](docs/architecture.md) describes the compatibility and graphics boundaries. The [roadmap](docs/roadmap.md) defines the next work and its correctness gates. See the [changelog](CHANGELOG.md), [build instructions](docs/build-and-setup.md), and [security policy](SECURITY.md).
+The [local development guide](docs/local-development.md) covers Windows setup, incremental builds, and regression tests. Start a new development session with [AGENTS.md](AGENTS.md) and the [performance history](docs/performance-history.md). See the [architecture](docs/architecture.md), [roadmap](docs/roadmap.md), [changelog](CHANGELOG.md), and [security policy](SECURITY.md).
 
 ## Attribution and license
 

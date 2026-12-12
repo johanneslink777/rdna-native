@@ -2,6 +2,8 @@
 
 ## Compile on Windows x64
 
+For a fresh Windows 11 checkout, use the [local development setup](local-development.md).
+
 Install Visual Studio Build Tools with the C++ workload and Windows SDK, rustup, and Microsoft DXC.
 The repository pins Rust in `rust-toolchain.toml` and dependency versions in `Cargo.lock`.
 CI uses Microsoft DXC v1.9.2602, archive `dxc_2026_02_20.zip`, and verifies SHA-256

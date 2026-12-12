@@ -22,6 +22,10 @@
 /extracted/
 /cache/
 /out/
+/logs/
+/captures/
+*.log
+*.rgp
 
 # Executables, libraries, symbols
 *.exe

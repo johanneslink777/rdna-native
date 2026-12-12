@@ -1155,7 +1155,7 @@ fn upsert_ini_key(text: &str, key: &str, aliases: &[&str], value: &str) -> Strin
     }
     if !replaced {
         if out_lines.is_empty() {
-            out_lines.push("# Mouse & Keyboard controls for MiniXS (editable live via F1/F10 -> Controls)".to_owned());
+            out_lines.push("# Mouse & Keyboard controls for RDNA Native (editable live via F1/F10 -> Controls)".to_owned());
         }
         out_lines.push(format!("{key} = {value}"));
     }
@@ -2039,7 +2039,7 @@ pub(crate) fn set_profile(p: Profile) -> Result<PathBuf, String> {
 
 fn default_controls_ini_text() -> String {
     let mut lines = vec![
-        "# Mouse & Keyboard controls for MiniXS (editable live via F1/F10 -> Controls)".to_owned(),
+        "# Mouse & Keyboard controls for RDNA Native (editable live via F1/F10 -> Controls)".to_owned(),
         "enabled = 1".to_owned(),
         "sensitivity = 1.00".to_owned(),
         "invert_y = 0".to_owned(),
@@ -2841,7 +2841,7 @@ fn start_raw_input_thread() -> bool {
                 unsafe {
                     SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_ABOVE_NORMAL);
                 }
-                let class_name: Vec<u16> = "MiniXSRawMouseInput\0".encode_utf16().collect();
+                let class_name: Vec<u16> = "RDNANativeRawMouseInput\0".encode_utf16().collect();
                 // SAFETY: null requests the current executable's HMODULE.
                 let hinstance = unsafe { GetModuleHandleW(std::ptr::null()) };
                 let wc = WNDCLASSEXW {

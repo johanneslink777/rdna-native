@@ -307,7 +307,6 @@ pub fn run(
         late.load(file, &show).map_err(|e| format!("{e:#}"))
     }));
     if std::env::var("LARP_NO_MODS").as_deref() != Ok("1") {
-        crate::mods::title_mapped(image.base(), image.info().size_of_image as u64, exe);
     }
     // Start only after setup succeeds, immediately before title code can run.
     // The guard joins its worker before the mapped image is released.

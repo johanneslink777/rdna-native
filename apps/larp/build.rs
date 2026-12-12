@@ -1,7 +1,7 @@
 //! Exports the two data symbols the D3D12 loader reads to pick the Agility
 //! SDK's runtime (`src/agility.rs`), embeds git metadata, compiles the
 //! replacement shaders into `target/shader-replace/`, and generates the embedded
-//! `shader-replace` table in `OUT_DIR` so `MiniXS.exe` runs single-file.
+//! `shader-replace` table in `OUT_DIR` so `RDNANative.exe` runs single-file.
 //!
 //! An adjacent `shader-replace\` folder on disk (or `LARP_SHADER_REPLACE`)
 //! still overrides the embedded table when present.
@@ -16,19 +16,14 @@ use std::time::SystemTime;
 fn main() {
     println!("cargo:rerun-if-changed=build.rs");
     println!("cargo:rerun-if-changed=agility-gnu.def");
-    println!("cargo:rerun-if-env-changed=MINIXS_GIT_SHA");
+    println!("cargo:rerun-if-env-changed=RDNA_GIT_SHA");
     println!("cargo:rerun-if-env-changed=MINIVI_GIT_SHA");
-    println!("cargo:rerun-if-env-changed=MINIXS_VERSION");
     println!("cargo:rerun-if-env-changed=GITHUB_REF");
     println!("cargo:rerun-if-env-changed=GITHUB_REF_NAME");
     let target_env = std::env::var("CARGO_CFG_TARGET_ENV");
     if target_env.as_deref() == Ok("msvc") {
         println!("cargo:rustc-link-arg-bins=/EXPORT:D3D12SDKVersion,DATA");
         println!("cargo:rustc-link-arg-bins=/EXPORT:D3D12SDKPath,DATA");
-        // A `winmm.dll` proxy beside the program is loaded by `mods::load_all`,
-        // not while Windows starts the process: mods that read the host's
-        // name then see `LARP_HOST_NAME` (`src/host_name.rs`).
-        println!("cargo:rustc-link-arg-bins=/DELAYLOAD:winmm.dll");
         // Windows reads `D3D12SDKVersion` when `d3d12.dll` is loaded: on
         // its first use, after `agility::choose` set it at startup.
         println!("cargo:rustc-link-arg-bins=/DELAYLOAD:d3d12.dll");
@@ -47,7 +42,7 @@ fn emit_git_sha() {
     if git_head.exists() {
         println!("cargo:rerun-if-changed={}", git_head.display());
     }
-    let sha = std::env::var("MINIXS_GIT_SHA")
+    let sha = std::env::var("RDNA_GIT_SHA")
         .ok()
         .filter(|s| !s.trim().is_empty())
         .or_else(|| {
@@ -66,52 +61,8 @@ fn emit_git_sha() {
                 .filter(|s| !s.is_empty())
         })
         .unwrap_or_else(|| "dev".to_owned());
-    println!("cargo:rustc-env=MINIXS_GIT_SHA={sha}");
+    println!("cargo:rustc-env=RDNA_GIT_SHA={sha}");
     println!("cargo:rustc-env=MINIVI_GIT_SHA={sha}");
-
-    let raw_ver = std::env::var("MINIXS_VERSION")
-        .ok()
-        .map(|s| s.trim().to_owned())
-        .filter(|s| !s.is_empty())
-        .or_else(|| {
-            let is_tag = std::env::var("GITHUB_REF")
-                .ok()
-                .is_some_and(|r| r.starts_with("refs/tags/v"));
-            if !is_tag {
-                return None;
-            }
-            std::env::var("GITHUB_REF_NAME")
-                .ok()
-                .map(|s| s.trim().to_owned())
-                .filter(|s| !s.is_empty())
-        })
-        .or_else(|| {
-            Command::new("git")
-                .args(["describe", "--tags", "--exact-match", "--match", "v[0-9]*", "HEAD"])
-                .current_dir(&repo)
-                .output()
-                .ok()
-                .filter(|o| o.status.success())
-                .map(|o| String::from_utf8_lossy(&o.stdout).trim().to_owned())
-                .filter(|s| !s.is_empty())
-        })
-        .or_else(|| {
-            Command::new("git")
-                .args(["describe", "--tags", "--abbrev=0", "--match", "v[0-9]*", "HEAD"])
-                .current_dir(&repo)
-                .output()
-                .ok()
-                .filter(|o| o.status.success())
-                .map(|o| String::from_utf8_lossy(&o.stdout).trim().to_owned())
-                .filter(|s| !s.is_empty())
-        })
-        .unwrap_or_else(|| "2.1.2".to_owned());
-    let ver = raw_ver
-        .strip_prefix('v')
-        .or_else(|| raw_ver.strip_prefix('V'))
-        .unwrap_or(&raw_ver);
-    let ver = if ver.is_empty() { "2.1.2" } else { ver };
-    println!("cargo:rustc-env=MINIXS_VERSION={ver}");
 }
 
 /// A replacement's stage names and dxc's target profiles.

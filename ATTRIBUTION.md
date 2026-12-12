@@ -1,0 +1,16 @@
+# Upstream attribution
+
+RDNA Native is based on [Androtim/MiniXS](https://github.com/Androtim/MiniXS) v2.1.2, commit
+`bd01c3c1bf38f01c8ee3ce5c5198c5e37013c1b9`. The Git history identifies the original authors and
+subsequent modifications. The earlier MiniXS experiment branches remain in their original repository.
+The alpha imports the prior fork’s XeSS input extent correction from `c274447`.
+
+Key upstream projects include [larp](https://github.com/larpcity/larp), [larp-amd](https://github.com/iceboerg00/larp-amd),
+[Boxon](https://github.com/CaullenOmdahl/Boxon), [Direct3D 12 Memory Allocator](https://github.com/GPUOpen-LibrariesAndSDKs/D3D12MemoryAllocator),
+and [mimalloc](https://github.com/microsoft/mimalloc). For the full set of projects, contributors, commit-specific
+attributions and bundled component agreements, see the preserved [NOTICE](NOTICE) and license files.
+
+RDNA Native modifications include the project metadata and packaging, default DLL-loading policy, independent
+cache settings, and the published flight hazard snapshots. The inherited implementation remains attributable to
+its contributors. This project has no affiliation with or endorsement by AMD, Microsoft, Rockstar Games,
+or the upstream developers.

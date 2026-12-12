@@ -1,7 +1,8 @@
 [package]
-name = "larp"
-description = "Command-line front end: inspect, census, convert, run."
-version.workspace = true
+name = "rdna-native"
+description = "RDNA Native graphics translation and compatibility runtime"
+version = "0.1.0-alpha"
+repository = "https://github.com/johanneslink777/rdna-native"
 edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
@@ -12,7 +13,7 @@ name = "larp"
 path = "src/lib.rs"
 
 [[bin]]
-name = "MiniXS"
+name = "RDNANative"
 path = "src/main.rs"
 
 [[bin]]

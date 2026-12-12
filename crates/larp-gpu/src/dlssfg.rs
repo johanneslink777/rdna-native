@@ -785,6 +785,7 @@ pub(crate) fn submitted(lists: &[This]) {
 pub(crate) struct XefgInputs {
     pub(crate) depth: ID3D12Resource,
     pub(crate) vectors: ID3D12Resource,
+    pub(crate) depth_size: [u32; 2],
     pub(crate) vectors_size: [u32; 2],
     pub(crate) vectors_scale: [f32; 2],
     pub(crate) jitter: [f32; 2],
@@ -798,6 +799,11 @@ pub(crate) struct XefgInputs {
 /// The inputs of the last frame submitted, taken. Our copies rest in [`INPUT_REST`] between lists.
 pub(crate) fn take_for_xefg() -> Option<XefgInputs> {
     let i = held(&SUBMITTED).take()?;
+    if ![i.render, i.vectors_size].into_iter().zip(i.copies.made_for).all(|([x, y], (width, height, _))| {
+        x > 0 && y > 0 && u64::from(x) <= width && y <= height
+    }) {
+        return None;
+    }
     let camera = i
         .camera
         .as_ref()
@@ -806,6 +812,7 @@ pub(crate) fn take_for_xefg() -> Option<XefgInputs> {
     Some(XefgInputs {
         depth: i.copies.depth.clone(),
         vectors: i.copies.vectors.clone(),
+        depth_size: i.render,
         vectors_size: i.vectors_size,
         vectors_scale: i.vectors_scale,
         jitter: i.jitter,

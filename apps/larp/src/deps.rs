@@ -1,11 +1,10 @@
-//! Dependency fetchers and launcher compatibility helpers for `MiniXS.exe`:
+//! Dependency fetchers and launcher compatibility helpers for `RDNANative.exe`:
 //! - `get-d3d12`: Microsoft Direct3D 12 Agility SDK `1.620.2` (`D3D12Core.dll` +
 //!   `d3d12SDKLayers.dll`) into `<exe_dir>\D3D12\` (or `--dir <path>`).
 //! - `get-dlss`: NVIDIA Streamline `v2.14.16` + DLSS/DLSS-G DLLs into
 //!   `%LOCALAPPDATA%\victory\nvidia-sdk\Streamline\bin\x64` (or `--dir <path>`).
 //! - `get-fsr`: AMD FidelityFX SDK `v2.4.0` DX12 DLLs into
 //!   `%LOCALAPPDATA%\victory\amd-fidelityfx` (or `--dir <path>`).
-//! - `get-mfg`: MFG Unlocker `v1.7.2` into `%LOCALAPPDATA%\victory\mfg-unlocker`
 //!   (or `--dir <path>`).
 
 use std::io::Write;
@@ -339,67 +338,6 @@ try {
 Write-Host "Installed AMD FidelityFX SDK $tag into $To"
 "#;
 
-/// PowerShell script for `get-mfg` (MFG Unlocker v1.7.2).
-const FETCH_MFG_PS1: &str = r#"param(
-    [Parameter(Mandatory=$true)][string]$To
-)
-$ErrorActionPreference = 'Stop'
-$ProgressPreference = 'SilentlyContinue'
-[Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12
-
-$version = '1.7.2'
-$packageHash = 'E002D624E3E7BA5CEDAB7211043C096FE8F555C30FF43500235A0686C7893F22'
-$moduleHash = 'A9B1C01727FA72763BEF8F604E44EC165CE1C98272DE00719572B766A11CF28F'
-$url = "https://github.com/dashdogy/MFG-Unlocker/releases/download/v$version/MFGUnlocker-v$version.zip"
-
-$target = Join-Path $To 'MFGUnlocker.dll'
-if ((Test-Path $target) -and (Get-FileHash $target -Algorithm SHA256).Hash -eq $moduleHash) {
-    Write-Host "MFG Unlocker $version is already installed in $To"
-    exit 0
-}
-
-Write-Host "Downloading MFG Unlocker $version -> $To"
-New-Item -ItemType Directory -Force $To | Out-Null
-$part = Join-Path $To "MFGUnlocker-v$version.zip.part"
-try {
-    if (Get-Command curl.exe -ErrorAction SilentlyContinue) {
-        & curl.exe --location --fail --silent --show-error --output $part $url
-        if ($LASTEXITCODE -ne 0) { throw "Failed to download $url" }
-    } else {
-        Invoke-WebRequest -Uri $url -OutFile $part -UseBasicParsing
-    }
-    $hash = (Get-FileHash $part -Algorithm SHA256).Hash
-    if ($hash -ne $packageHash) {
-        throw "Zip SHA-256 mismatch ($hash); expected $packageHash"
-    }
-    Add-Type -AssemblyName System.IO.Compression.FileSystem
-    $zip = [IO.Compression.ZipFile]::OpenRead($part)
-    try {
-        $entry = $zip.Entries | Where-Object Name -eq 'MFGUnlocker.dll' | Select-Object -First 1
-        if (-not $entry) { throw 'Archive does not contain MFGUnlocker.dll' }
-        $tmp = "$target.part"
-        [IO.Compression.ZipFileExtensions]::ExtractToFile($entry, $tmp, $true)
-        foreach ($name in 'LICENSE', 'LICENSE.txt', 'NOTICE.md', 'NOTICE.txt', 'README.md', 'README.txt') {
-            $doc = $zip.Entries | Where-Object Name -eq $name | Select-Object -First 1
-            if ($doc) {
-                [IO.Compression.ZipFileExtensions]::ExtractToFile($doc, (Join-Path $To $name), $true)
-            }
-        }
-        $dllHash = (Get-FileHash $tmp -Algorithm SHA256).Hash
-        if ($dllHash -ne $moduleHash) {
-            Remove-Item $tmp -Force -ErrorAction SilentlyContinue
-            throw "MFGUnlocker.dll SHA-256 mismatch ($dllHash); expected $moduleHash"
-        }
-        Move-Item $tmp $target -Force
-    } finally {
-        $zip.Dispose()
-    }
-} finally {
-    Remove-Item $part -Force -ErrorAction SilentlyContinue
-}
-Write-Host "Installed MFG Unlocker $version into $To"
-"#;
-
 /// Returns `true` when this process is attached to an interactive console window.
 #[cfg(windows)]
 fn has_console_window() -> bool {
@@ -416,7 +354,7 @@ pub fn resolve_d3d12_dir(override_dir: Option<&Path>) -> Result<PathBuf> {
     if let Some(dir) = override_dir {
         return Ok(dir.to_path_buf());
     }
-    let exe = std::env::current_exe().context("determining current MiniXS.exe path")?;
+    let exe = std::env::current_exe().context("determining current RDNANative.exe path")?;
     let exe_dir = exe.parent().context("current executable has no parent folder")?;
     Ok(exe_dir.join("D3D12"))
 }
@@ -447,14 +385,6 @@ pub fn resolve_fsr_dir(override_dir: Option<&Path>) -> Result<PathBuf> {
         return Ok(dir.to_path_buf());
     }
     Ok(victory_home_dir()?.join("amd-fidelityfx"))
-}
-
-/// Resolves target directory for `get-mfg`.
-pub fn resolve_mfg_dir(override_dir: Option<&Path>) -> Result<PathBuf> {
-    if let Some(dir) = override_dir {
-        return Ok(dir.to_path_buf());
-    }
-    Ok(victory_home_dir()?.join("mfg-unlocker"))
 }
 
 #[cfg(windows)]
@@ -492,7 +422,7 @@ fn run_powershell_script(tag: &str, _script_body: &str, _ps_args: &[(&str, &Path
     anyhow::bail!("`MiniXS {tag}` downloads Windows runtime binaries and requires Windows")
 }
 
-/// `MiniXS.exe get-d3d12`: installs Agility SDK `1.620.2` (`D3D12Core.dll` and
+/// `RDNANative.exe get-d3d12`: installs Agility SDK `1.620.2` (`D3D12Core.dll` and
 /// `d3d12SDKLayers.dll`) into `<exe_dir>\D3D12\` (or `--dir <path>`).
 pub fn get_d3d12(dir: Option<PathBuf>) -> Result<()> {
     let target = resolve_d3d12_dir(dir.as_deref())?;
@@ -506,7 +436,7 @@ pub fn get_d3d12(dir: Option<PathBuf>) -> Result<()> {
     Ok(())
 }
 
-/// `MiniXS.exe get-dlss`: installs NVIDIA Streamline `v2.14.16` + DLSS/DLSS-G DLLs.
+/// `RDNANative.exe get-dlss`: installs NVIDIA Streamline `v2.14.16` + DLSS/DLSS-G DLLs.
 pub fn get_dlss(dir: Option<PathBuf>) -> Result<()> {
     let (bin_dir, lic_dir) = resolve_dlss_dirs(dir.as_deref())?;
     run_powershell_script(
@@ -522,7 +452,7 @@ pub fn get_dlss(dir: Option<PathBuf>) -> Result<()> {
     Ok(())
 }
 
-/// `MiniXS.exe get-fsr`: installs AMD FidelityFX SDK `v2.4.0` DX12 DLLs.
+/// `RDNANative.exe get-fsr`: installs AMD FidelityFX SDK `v2.4.0` DX12 DLLs.
 pub fn get_fsr(dir: Option<PathBuf>) -> Result<()> {
     let target = resolve_fsr_dir(dir.as_deref())?;
     run_powershell_script("get-fsr", FETCH_FSR_PS1, &[("-To", &target)])?;
@@ -535,45 +465,33 @@ pub fn get_fsr(dir: Option<PathBuf>) -> Result<()> {
     Ok(())
 }
 
-/// `MiniXS.exe get-mfg`: installs MFG Unlocker `v1.7.2`.
-pub fn get_mfg(dir: Option<PathBuf>) -> Result<()> {
-    let target = resolve_mfg_dir(dir.as_deref())?;
-    run_powershell_script("get-mfg", FETCH_MFG_PS1, &[("-To", &target)])?;
-    anyhow::ensure!(
-        target.join("MFGUnlocker.dll").is_file(),
-        "MFGUnlocker.dll was not found in {} after download",
-        target.display()
-    );
-    Ok(())
-}
-
-/// `MiniXS.exe shaders`: fast compatibility no-op for legacy `MiniXS-Launcher` v0.2.x
+/// `RDNANative.exe shaders`: fast compatibility no-op for legacy `MiniXS-Launcher` v0.2.x
 /// Step 1 of 2 shader warmup (which previously invoked the in-memory diagnostic translator
 /// without writing to `%LOCALAPPDATA%\larp\cache`, causing multi-minute stalls on every launch).
 pub fn shaders() -> Result<()> {
     println!(
-        "MiniXS v2.1 caches translated shaders and compiled GPU pipeline blobs automatically on demand \
+        "RDNA Native caches translated shaders and compiled GPU pipeline blobs automatically on demand \
          under %LOCALAPPDATA%\\larp\\cache; standalone `shaders` warmup is not required \
-         (use `MiniXS.exe translate` for offline diagnostics or `MiniXS.exe play --preload` to warm known pipelines)."
+         (use `RDNANative.exe translate` for offline diagnostics or `RDNANative.exe play --preload` to warm known pipelines)."
     );
     Ok(())
 }
 
-/// `MiniXS.exe preload`: fast compatibility no-op for launcher/CLI preload actions.
+/// `RDNANative.exe preload`: fast compatibility no-op for launcher/CLI preload actions.
 pub fn preload(_paths: Vec<PathBuf>, _jobs: Option<usize>) -> Result<()> {
     println!(
-        "MiniXS v2.1 caches compiled GPU pipeline blobs automatically on demand under %LOCALAPPDATA%\\larp\\cache \
-         (use `MiniXS.exe translate` for offline diagnostics or `MiniXS.exe play --preload` to warm known pipelines and exit)."
+        "RDNA Native caches compiled GPU pipeline blobs automatically on demand under %LOCALAPPDATA%\\larp\\cache \
+         (use `RDNANative.exe translate` for offline diagnostics or `RDNANative.exe play --preload` to warm known pipelines and exit)."
     );
     Ok(())
 }
 
-/// `MiniXS.exe warm`: compatibility no-op for `MiniVI-Launcher` v1 upgrade migrations.
+/// `RDNANative.exe warm`: compatibility no-op for `MiniVI-Launcher` v1 upgrade migrations.
 pub fn warm(used: bool) -> Result<()> {
     if used {
-        println!("MiniXS v2.1 caches individual GPU pipeline blobs automatically on demand; `warm --used` is not required.");
+        println!("RDNA Native caches individual GPU pipeline blobs automatically on demand; `warm --used` is not required.");
     } else {
-        println!("MiniXS v2.1 caches individual GPU pipeline blobs automatically on demand; `warm` is not required.");
+        println!("RDNA Native caches individual GPU pipeline blobs automatically on demand; `warm` is not required.");
     }
     Ok(())
 }
@@ -595,7 +513,6 @@ mod tests {
         let custom = Path::new("custom-sdk");
         assert_eq!(resolve_dlss_dirs(Some(custom)).unwrap(), (custom.to_path_buf(), custom.to_path_buf()));
         assert_eq!(resolve_fsr_dir(Some(custom)).unwrap(), custom);
-        assert_eq!(resolve_mfg_dir(Some(custom)).unwrap(), custom);
     }
 
     #[test]

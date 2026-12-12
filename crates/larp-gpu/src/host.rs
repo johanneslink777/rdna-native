@@ -6,6 +6,9 @@
 //! in the timing run every submission is waited for, so CPU and GPU never
 //! overlap there.
 
+mod flight_hazards;
+pub(crate) use flight_hazards::{flights_write, flights_write_only};
+
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::{Mutex, OnceLock};
 
@@ -5902,16 +5905,17 @@ impl ReadSettle {
 
     fn begin(runs: &[&HostList]) -> Self {
         READ_SETTLES[1].fetch_add(Self::flying(), Ordering::Relaxed);
-        let (written, by_copy) = {
+        let snapshot = {
             let line = line();
-            (line.written.clone(), line.by_copy.clone())
+            flight_hazards::for_submission(&line.written, &line.by_copy)
         };
+        let (written, by_copy) = (&snapshot.written, &snapshot.by_copy);
         let (mut before, mut total) = (None, 0u64);
         for list in runs {
             for step in &list.deferred().copies {
-                if before.is_none() && blocked_by_steps(&written, &by_copy, std::iter::once(step)).is_some() {
+                if before.is_none() && blocked_by_steps(written, by_copy, std::iter::once(step)).is_some() {
                     before = Some(total);
-                    read_first(step, &written, &by_copy);
+                    read_first(step, written, by_copy);
                 }
                 total += 1;
             }
@@ -5941,42 +5945,6 @@ impl ReadSettle {
 /// frame, 15 ms a frame of waiting. A longer time keeps idle host objects
 /// (copies of windows) that long before they are let go.
 const SWEEP_SETTLE_MS: u64 = 5000;
-
-/// What the flights in the air may write ([`Line`]'s `written` and
-/// `by_copy`) as they were last changed, written under the line's lock
-/// ([`in_air_changed`]): the recording threads ask at every constant view,
-/// and do not wait for the line or for each other.
-#[allow(clippy::type_complexity)]
-static IN_AIR: std::sync::RwLock<(Vec<(usize, usize)>, Vec<(usize, usize, usize)>)> =
-    std::sync::RwLock::new((Vec::new(), Vec::new()));
-
-/// The line's `written` and `by_copy` are these now.
-fn in_air_changed(written: &[(usize, usize)], by_copy: &[(usize, usize, usize)]) {
-    let mut now = IN_AIR.write().unwrap_or_else(|e| e.into_inner());
-    now.0.clear();
-    now.0.extend_from_slice(written);
-    now.1.clear();
-    now.1.extend_from_slice(by_copy);
-}
-
-/// Whether title memory `[from, to)` lies in what flights in the air may
-/// write (with [`late`]).
-pub(crate) fn flights_write(from: usize, to: usize) -> bool {
-    touches(&IN_AIR.read().unwrap_or_else(|e| e.into_inner()).0, from, to)
-}
-
-/// Whether what flights in the air may write of title memory `[from, to)`
-/// is all written through the host copy `copy` (its shaders write that
-/// copy's buffer; a texture read-back, or another copy over the same bytes,
-/// lands in title memory only, so `copy`'s card side would not hold it).
-pub(crate) fn flights_write_only(copy: &crate::shadow::Shadow, from: usize, to: usize) -> bool {
-    let owner = copy as *const crate::shadow::Shadow as usize;
-    let now = IN_AIR.read().unwrap_or_else(|e| e.into_inner());
-    now.1
-        .iter()
-        .filter(|&&(_, a, b)| a < to && from < b)
-        .all(|&(o, _, _)| o == owner)
-}
 
 /// Whether a fill of upload memory (`Step::Fill`: a table's or a root
 /// constant buffer view in the list's scratch memory) that reads bytes a
@@ -6197,7 +6165,7 @@ fn plan_card_order(runs: &[&HostList]) {
     }
     // The card copies go in a list of the card's own work.
     let card = CARD_WORK.lock().unwrap_or_else(|e| e.into_inner()).is_some();
-    let (written, by_copy, owners) = {
+    let (snapshot, owners) = {
         let line = line();
         if line.written.is_empty() {
             return;
@@ -6214,9 +6182,10 @@ fn plan_card_order(runs: &[&HostList]) {
                 }
             }
         }
-        (line.written.clone(), line.by_copy.clone(), owners)
+        (flight_hazards::for_submission(&line.written, &line.by_copy), owners)
     };
-    let any_written = |from: usize, to: usize| touches(&written, from, to);
+    let (written, by_copy) = (&snapshot.written, &snapshot.by_copy);
+    let any_written = |from: usize, to: usize| touches(written, from, to);
     // The steps, one list after another: (list, step address, kind, the
     // title bytes it touches, the copy it names). Kinds: 0 copy (and its
     // source second), 1 fill, 2 refresh, 3 other reads, 4 shader writes,
@@ -6322,7 +6291,7 @@ fn plan_card_order(runs: &[&HostList]) {
                     continue;
                 }
                 let why: Result<Planned, &str> = (|| {
-                    if touches(&written, dst, dst + len) {
+                    if touches(written, dst, dst + len) {
                         return Err("flights write its destination");
                     }
                     let source = crate::shadow::find(src as u64, len as u64).ok_or("no host copy of its source")?;
@@ -6393,7 +6362,7 @@ fn plan_card_order(runs: &[&HostList]) {
                     Ok(Planned::Copy(source, dest, src, len, extra))
                 })();
                 #[cfg(feature = "diagnostics")]
-                say_blocked_copy(runs[t.list], dst, src, len, &by_copy, why.as_ref().err().copied());
+                say_blocked_copy(runs[t.list], dst, src, len, by_copy, why.as_ref().err().copied());
                 match why {
                     Ok(p) => {
                         plan.insert(t.at, p);
@@ -6407,7 +6376,7 @@ fn plan_card_order(runs: &[&HostList]) {
                 let Some(copy) = &t.shadow else { continue };
                 let (from, to) = (t.from, t.to);
                 let mine = key(copy);
-                if !touches_other(&written, &by_copy, mine, from, to) {
+                if !touches_other(written, by_copy, mine, from, to) {
                     continue;
                 }
                 let why: Result<Planned, &str> = (|| {
@@ -6443,7 +6412,7 @@ fn plan_card_order(runs: &[&HostList]) {
                     Ok(Planned::Refresh(pieces))
                 })();
                 #[cfg(feature = "diagnostics")]
-                say_blocked_refresh(copy, from, to, &by_copy, why.as_ref().err().copied());
+                say_blocked_refresh(copy, from, to, by_copy, why.as_ref().err().copied());
                 match why {
                     Ok(p) => {
                         plan.insert(t.at, p);
@@ -6643,14 +6612,14 @@ fn flying() -> bool {
 /// read or write it anywhere; what the flights write is not there yet.
 fn late_blocked(runs: &[&HostList]) -> Option<usize> {
     let _zone = larp_tracy::zone!("late_blocked");
-    let (written, by_copy) = {
+    let snapshot = {
         let line = line();
         if line.written.is_empty() {
             return None;
         }
-        (line.written.clone(), line.by_copy.clone())
+        flight_hazards::for_submission(&line.written, &line.by_copy)
     };
-    blocked_by(&written, &by_copy, runs, true)
+    blocked_by(&snapshot.written, &snapshot.by_copy, runs, true)
 }
 
 /// [`blocked_by`] over one slice of steps against `written` (joined) and
@@ -10044,7 +10013,7 @@ impl Host {
             }
             join_ranges(written, ranges);
             join_copy_ranges(by_copy, copy_ranges);
-            in_air_changed(written, by_copy);
+            flight_hazards::publish(written, by_copy);
             *settling = false;
             // What queues hold is looked at by the helper thread (it takes
             // locks a waiter may hold); the landed lists are reset by the
@@ -10611,26 +10580,28 @@ impl Host {
         let most = {
             let mut line = line();
             let Line { line: items, written, by_copy, lists: flying, .. } = &mut *line;
-            join_ranges(
-                written,
-                sent.back
-                    .iter()
-                    .flat_map(|(_, ranges)| ranges.iter().copied())
-                    .chain(sent.backs.iter().copied())
-                    .chain(closed_in_line(&sent.closed).map(|(_, a, b)| (a, b))),
-            );
-            join_copy_ranges(
-                by_copy,
-                sent.back
-                    .iter()
-                    .flat_map(|(shadow, ranges)| {
-                        let owner = std::sync::Arc::as_ptr(shadow) as usize;
-                        ranges.iter().map(move |&(a, b)| (owner, a, b))
-                    })
-                    .chain(sent.backs.iter().map(|&(a, b)| (0, a, b)))
-                    .chain(closed_in_line(&sent.closed)),
-            );
-            in_air_changed(written, by_copy);
+            if !flight_hazards::shared() || !sent.back.is_empty() || !sent.backs.is_empty() || !sent.closed.is_empty() {
+                join_ranges(
+                    written,
+                    sent.back
+                        .iter()
+                        .flat_map(|(_, ranges)| ranges.iter().copied())
+                        .chain(sent.backs.iter().copied())
+                        .chain(closed_in_line(&sent.closed).map(|(_, a, b)| (a, b))),
+                );
+                join_copy_ranges(
+                    by_copy,
+                    sent.back
+                        .iter()
+                        .flat_map(|(shadow, ranges)| {
+                            let owner = std::sync::Arc::as_ptr(shadow) as usize;
+                            ranges.iter().map(move |&(a, b)| (owner, a, b))
+                        })
+                        .chain(sent.backs.iter().map(|&(a, b)| (0, a, b)))
+                        .chain(closed_in_line(&sent.closed)),
+                );
+                flight_hazards::publish(written, by_copy);
+            }
             *flying += order.len();
             items.push(Late::Run(Flight {
                 number: sent.number,
@@ -11630,7 +11601,7 @@ impl Host {
                     .ok()
                     .and_then(|p| p.file_name().map(|n| n.to_string_lossy().into_owned()))
                     .filter(|n| !n.is_empty())
-                    .unwrap_or_else(|| "MiniXS.exe".to_owned());
+                    .unwrap_or_else(|| "RDNANative.exe".to_owned());
                 text.push_str(&format!(
                     "; no list was in flight and no page fault: the device was removed outside our command \
                      lists (on NVIDIA check the shader heap: {exe} nv-profile)",
@@ -14929,7 +14900,7 @@ impl Meter {
             self.caption = Some(buffer);
         }
         let Some(caption) = &self.caption else { return };
-        let text = format!(" | MiniXS {fps:.0} fps {ms:.1} ms/frame {draws:.0} draws/frame");
+        let text = format!(" | RDNA Native {fps:.0} fps {ms:.1} ms/frame {draws:.0} draws/frame");
         let mut text: Vec<u16> = caption.iter().copied().chain(text.encode_utf16()).collect();
         text.push(0);
         // Setting the text waits for the window's thread (a title thread,

@@ -54,7 +54,7 @@ pub(crate) fn note_commit_failure(raw_os_error: Option<i32>) {
             code = "MXS-101",
             os_error = ERROR_COMMITMENT_LIMIT,
             "[MXS-101] Windows commit/pagefile exhausted (os error 1455): free 20+ GB on C:\\, clear old cache blobs \
-             (keep used-pipelines.txt), set pagefile to System Managed or 24-32 GB, and restart MiniXS once after a cold pipeline rebuild"
+             (keep used-pipelines.txt), set pagefile to System Managed or 24-32 GB, and restart RDNA Native once after a cold pipeline rebuild"
         );
     }
 }
@@ -69,7 +69,7 @@ pub(crate) fn note_low_commit_headroom(headroom_bytes: Option<u64>) {
         tracing::warn!(
             code = "MXS-101",
             commit_headroom_mib = bytes >> 20,
-            "[MXS-101] Windows commit headroom critically low ({} MiB remaining): restart MiniXS once pipeline warmup finishes or enlarge pagefile / free C:\\ space",
+            "[MXS-101] Windows commit headroom critically low ({} MiB remaining): restart RDNA Native once pipeline warmup finishes or enlarge pagefile / free C:\\ space",
             bytes >> 20
         );
     }

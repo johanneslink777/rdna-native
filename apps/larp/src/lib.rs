@@ -10,10 +10,8 @@ mod copyback;
 mod deps;
 mod heap_events;
 mod hooks;
-mod host_name;
 mod inspect;
 mod mips;
-mod mods;
 #[cfg(windows)]
 mod nvprofile;
 mod pieces;
@@ -37,9 +35,9 @@ use clap::{Parser, Subcommand, ValueEnum};
 
 #[derive(Parser)]
 #[command(
-    name = "MiniXS",
-    version = concat!(env!("MINIXS_VERSION"), " (", env!("MINIXS_GIT_SHA"), ")"),
-    about = concat!("MiniXS v", env!("MINIXS_VERSION"), " - Windows Direct3D 12 console compatibility runtime")
+    name = "RDNANative",
+    version = concat!(env!("CARGO_PKG_VERSION"), " (", env!("RDNA_GIT_SHA"), ")"),
+    about = concat!("RDNA Native v", env!("CARGO_PKG_VERSION"), " - Windows Direct3D 12 console compatibility runtime")
 )]
 struct Cli {
     /// Display language (e.g. en, de, fr, es, pl, pt-BR, tr, zh-CN, zh-TW, auto).
@@ -161,7 +159,7 @@ enum Command {
     /// Launch a title with MiniXS-Launcher / GTAVI-Bench CLI flags and `VICTORY_*` compatibility.
     Play(play::PlayArgs),
     /// Download and install Microsoft Direct3D 12 Agility SDK 1.620.2 (`D3D12Core.dll` and
-    /// `d3d12SDKLayers.dll`) into `D3D12\` beside `MiniXS.exe`.
+    /// `d3d12SDKLayers.dll`) into `D3D12\` beside `RDNANative.exe`.
     GetD3d12 {
         /// Optional destination folder override (defaults to `<exe_dir>\D3D12`).
         #[arg(long, value_name = "PATH")]
@@ -175,12 +173,6 @@ enum Command {
     },
     /// Download AMD FidelityFX SDK DX12 DLLs for `MiniXS-Launcher` setup compatibility.
     GetFsr {
-        /// Optional destination folder override.
-        #[arg(long, value_name = "PATH")]
-        dir: Option<PathBuf>,
-    },
-    /// Download MFG Unlocker v1.7.2 for `MiniXS-Launcher` setup compatibility.
-    GetMfg {
         /// Optional destination folder override.
         #[arg(long, value_name = "PATH")]
         dir: Option<PathBuf>,
@@ -221,7 +213,7 @@ enum Command {
         /// Remove the "Larp (shader heap)" profile (requires Administrator).
         #[arg(long)]
         remove: bool,
-        /// Extra executable names to include alongside `MiniXS.exe`, `MiniVI.exe`, and `larp.exe`.
+        /// Extra executable names to include alongside `RDNANative.exe`, `MiniVI.exe`, and `larp.exe`.
         #[arg(long = "exe", value_name = "EXE")]
         exes: Vec<String>,
     },
@@ -348,17 +340,28 @@ fn log_shader_heap_startup(own: &str, heap: Option<Option<u32>>) {
     }
 }
 
+/// The inherited runtime delay-loads WinMM. Resolve it from System32
+/// before audio or an optional vendor SDK can resolve an app-local proxy.
+#[cfg(windows)]
+fn load_system_winmm() -> Result<()> {
+    use windows_sys::Win32::System::LibraryLoader::{LOAD_LIBRARY_SEARCH_SYSTEM32, LoadLibraryExW};
+    let name: Vec<u16> = "winmm.dll".encode_utf16().chain([0]).collect();
+    // SAFETY: NUL-terminated library name. The system module stays loaded
+    // for the process so subsequent delay imports resolve to the same DLL.
+    let module = unsafe { LoadLibraryExW(name.as_ptr(), std::ptr::null_mut(), LOAD_LIBRARY_SEARCH_SYSTEM32) };
+    anyhow::ensure!(!module.is_null(), "could not load Windows system WinMM: {}", std::io::Error::last_os_error());
+    Ok(())
+}
+
 fn execute_run(opts: RunOptions<'_>) -> Result<()> {
-    // Capture the real profile name, then apply the mod alias before querying
-    // the driver. Loading `nvapi64.dll` can pull in a `winmm.dll` proxy beside
-    // the executable as its own dependency. A proxy or mod reads the process'
-    // name once, in its `DllMain`, so `LARP_HOST_NAME` (see `host_name::apply`)
-    // has to be in place by then, or a patch gated on that name stays off.
+    #[cfg(windows)]
+    if opts.execute {
+        load_system_winmm()?;
+    }
     #[cfg(windows)]
     let own = nvprofile::own_name();
     #[cfg(not(windows))]
-    let own = "MiniXS.exe".to_owned();
-    let host = opts.execute.then(host_name::apply);
+    let own = "RDNANative.exe".to_owned();
     #[cfg(windows)]
     let heap = nvprofile::query_heap_mb(&own);
     #[cfg(not(windows))]
@@ -420,9 +423,8 @@ fn execute_run(opts: RunOptions<'_>) -> Result<()> {
     if let Some(note) = auto_budget_note {
         larp_core::logging::out_line(&note);
     }
-    if let Some(host) = host {
+    if opts.execute {
         advisor::check(&own, heap);
-        mods::load_all(host);
     }
     run::run(
         opts.exe,
@@ -541,7 +543,6 @@ pub fn run_cli() -> Result<()> {
         Command::GetD3d12 { dir } => deps::get_d3d12(dir),
         Command::GetDlss { dir } => deps::get_dlss(dir),
         Command::GetFsr { dir } => deps::get_fsr(dir),
-        Command::GetMfg { dir } => deps::get_mfg(dir),
         Command::Preload { paths, jobs } => deps::preload(paths, jobs.map(NonZeroUsize::get)),
         Command::Warm { used, .. } => deps::warm(used),
         Command::Config => show_config(),
@@ -634,10 +635,6 @@ mod tests {
             Ok(Command::GetFsr { dir: None })
         ));
         assert!(matches!(
-            Cli::try_parse_from(["MiniXS", "get-mfg"]).map(|c| c.command),
-            Ok(Command::GetMfg { dir: None })
-        ));
-        assert!(matches!(
             Cli::try_parse_from(["MiniXS", "preload", "game_dir"]).map(|c| c.command),
             Ok(Command::Preload { .. })
         ));
@@ -722,17 +719,17 @@ mod tests {
 
     #[test]
     fn shader_heap_startup_classification_distinguishes_non_nvidia_unset_and_set() {
-        assert_eq!(classify_shader_heap_startup("MiniXS.exe", None), None);
+        assert_eq!(classify_shader_heap_startup("RDNANative.exe", None), None);
         assert_eq!(
-            classify_shader_heap_startup("MiniXS.exe", Some(None)),
+            classify_shader_heap_startup("RDNANative.exe", Some(None)),
             Some(ShaderHeapLog::WarnUnset(
-                "NVIDIA shader heap is not set for MiniXS.exe (using driver default 512 MiB, which can cause 0x887A0005 device-removed crashes); run MiniXS.exe nv-profile --mb 2048 in an Administrator terminal to raise it".to_owned()
+                "NVIDIA shader heap is not set for RDNANative.exe (using driver default 512 MiB, which can cause 0x887A0005 device-removed crashes); run RDNANative.exe nv-profile --mb 2048 in an Administrator terminal to raise it".to_owned()
             ))
         );
         assert_eq!(
-            classify_shader_heap_startup("MiniXS.exe", Some(Some(2048))),
+            classify_shader_heap_startup("RDNANative.exe", Some(Some(2048))),
             Some(ShaderHeapLog::InfoSet(
-                "NVIDIA shader heap for MiniXS.exe: 2048 MiB".to_owned()
+                "NVIDIA shader heap for RDNANative.exe: 2048 MiB".to_owned()
             ))
         );
     }

@@ -1,10 +1,10 @@
-//! Compatibility layer for `MiniXS.exe play` (`MiniXS-Launcher` and `GTAVI-Bench`).
+//! Compatibility layer for `RDNANative.exe play` (`MiniXS-Launcher` and `GTAVI-Bench`).
 //!
 //! Translates MiniVI v1 / MiniXS flags (`--series-s`, `--res`, `--dlss`, `--framegen`,
 //! `--framegen-ready`, `--fg-type`, `--fps`, `--preload`, `--stream-budget`,
 //! repeatable `--set KEY=VAL`) and `VICTORY_*` environment variables into native
 //! `LARP_*` settings when explicit `LARP_*` overrides are unset, opens a
-//! `minixs-play-YYYYMMDD-HHMMSS.log` session log, and stamps `MiniXS v2.1.x (<sha>)`.
+//! `minixs-play-YYYYMMDD-HHMMSS.log` session log, and stamps `RDNA Native.x (<sha>)`.
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
@@ -16,7 +16,7 @@ use clap::Args;
 
 use crate::Console;
 
-/// Arguments accepted by `MiniXS.exe play`.
+/// Arguments accepted by `RDNANative.exe play`.
 #[derive(Args, Debug, Clone)]
 pub struct PlayArgs {
     /// Path to the title executable (`LARP_GAME_DIR` / `VICTORY_HOME` searched if omitted).
@@ -299,12 +299,12 @@ static LIVE_FILE_PATH: OnceLock<PathBuf> = OnceLock::new();
 /// Active play session summary written into `LARP_LIVE_FILE` heartbeats.
 static LIVE_HEADER: OnceLock<String> = OnceLock::new();
 
-/// Returns `"MiniXS v<version> (<short-sha>)"` compiled into this binary.
+/// Returns `"RDNA Native v<version> (<short-sha>)"` compiled into this binary.
 pub fn build_stamp() -> String {
     format!(
-        "MiniXS v{} ({})",
-        env!("MINIXS_VERSION"),
-        env!("MINIXS_GIT_SHA")
+        "RDNA Native v{} ({})",
+        env!("CARGO_PKG_VERSION"),
+        env!("RDNA_GIT_SHA")
     )
 }
 
@@ -2461,10 +2461,10 @@ mod tests {
     #[test]
     fn build_stamp_uses_dynamic_version_without_double_v() {
         let stamp = build_stamp();
-        assert!(stamp.starts_with("MiniXS v"), "unexpected stamp: {stamp}");
-        assert!(!stamp.starts_with("MiniXS vv"), "double v prefix: {stamp}");
-        assert!(stamp.contains(env!("MINIXS_VERSION")), "missing version: {stamp}");
-        assert!(stamp.contains(env!("MINIXS_GIT_SHA")), "missing sha: {stamp}");
+        assert!(stamp.starts_with("RDNA Native v"), "unexpected stamp: {stamp}");
+        assert!(!stamp.starts_with("RDNA Native vv"), "double v prefix: {stamp}");
+        assert!(stamp.contains(env!("CARGO_PKG_VERSION")), "missing version: {stamp}");
+        assert!(stamp.contains(env!("RDNA_GIT_SHA")), "missing sha: {stamp}");
     }
 
     #[test]

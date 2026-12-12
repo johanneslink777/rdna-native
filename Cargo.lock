@@ -206,29 +206,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "a6cb138bb79a146c1bd460005623e142ef0181e3d0219cb493e02f7d08a35695"
 
 [[package]]
-name = "larp"
-version = "0.1.0"
-dependencies = [
- "anyhow",
- "blake3",
- "clap",
- "larp-core",
- "larp-game",
- "larp-gpu",
- "larp-hle",
- "larp-loader",
- "larp-pe",
- "larp-shader",
- "larp-tracy",
- "memchr",
- "mimalloc",
- "tracing",
- "walkdir",
- "windows",
- "windows-sys",
-]
-
-[[package]]
 name = "larp-core"
 version = "0.1.0"
 dependencies = [
@@ -471,6 +448,29 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "1fbf4db142a473a8d80c26bbf18454ed458bf8d26c8219c331daecfdbd079001"
 dependencies = [
  "proc-macro2",
+]
+
+[[package]]
+name = "rdna-native"
+version = "0.1.0-alpha"
+dependencies = [
+ "anyhow",
+ "blake3",
+ "clap",
+ "larp-core",
+ "larp-game",
+ "larp-gpu",
+ "larp-hle",
+ "larp-loader",
+ "larp-pe",
+ "larp-shader",
+ "larp-tracy",
+ "memchr",
+ "mimalloc",
+ "tracing",
+ "walkdir",
+ "windows",
+ "windows-sys",
 ]
 
 [[package]]

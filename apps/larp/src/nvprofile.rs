@@ -427,8 +427,8 @@ mod tests {
     }
 
     #[test]
-    fn exe_names_cover_minixs_minivi_and_larp_without_duplicates() {
+    fn exe_names_include_rdna_native_and_legacy_names_without_duplicates() {
         let names = super::exe_names(Some("C:\\bin\\MiniXS.exe"), &["MiniVI.exe".to_owned(), "custom".to_owned()]);
-        assert_eq!(names, vec!["MiniXS.exe", "MiniVI.exe", "larp.exe", "custom.exe"]);
+        assert_eq!(names, ["RDNANative.exe", "MiniXS.exe", "MiniVI.exe", "larp.exe", "custom.exe"]);
     }
 }

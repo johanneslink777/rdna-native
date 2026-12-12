@@ -56,7 +56,7 @@ jobs:
           python scripts/verify_windows.py $exe
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           $version = & $exe --version
-          if ($LASTEXITCODE -ne 0 -or $version -notmatch '0\.1\.0-alpha|[0-9]+\.[0-9]+\.[0-9]+-alpha') {
+          if ($LASTEXITCODE -ne 0 -or $version -notmatch '^RDNANative [0-9]+\.[0-9]+\.[0-9]+-alpha\b') {
             throw "Unexpected version: $version"
           }
           if ($env:GITHUB_REF_TYPE -eq 'tag' -and !$version.Contains($env:GITHUB_REF_NAME.TrimStart('v'))) {
@@ -89,6 +89,9 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
+          if gh release view "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            exit 0
+          fi
           gh release create "$GITHUB_REF_NAME" RDNA-Native-Windows-x64.zip dist/RDNANative.exe.sha256 \
             --repo "$GITHUB_REPOSITORY" --verify-tag --prerelease --title "RDNA Native $GITHUB_REF_NAME" \
             --notes 'Experimental D3D12 alpha. Source is available at this tag under GPL-3.0-or-later. Includes the standalone runtime, license, attribution and SHA-256. No commercial title content or vendor SDK DLLs are bundled.'

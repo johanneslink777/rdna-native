@@ -12,5 +12,6 @@ attributions and bundled component agreements, see the preserved [NOTICE](NOTICE
 
 RDNA Native modifications include the project metadata and packaging, default DLL-loading policy, independent
 cache settings, and the published flight hazard snapshots. The inherited implementation remains attributable to
-its contributors. This project has no affiliation with or endorsement by AMD, Microsoft, Rockstar Games,
-or the upstream developers.
+its contributors.
+
+RDNA Native is an independent community project without affiliation with or endorsement by AMD, Microsoft, Rockstar Games, or the upstream developers.

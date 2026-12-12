@@ -63,41 +63,19 @@ macro_rules! once {
     }};
 }
 
-fn resolve_backend_streamline(
-    fg_backend: Option<&str>,
-    mfg_unlocker: Option<&str>,
-    mfg_dll: Option<&str>,
-) -> bool {
-    if let Some(raw) = fg_backend.map(str::trim).filter(|v| !v.is_empty()) {
-        let lower = raw.to_ascii_lowercase();
-        return lower == "streamline" || lower == "sl";
-    }
-    mfg_unlocker.is_some_and(|v| v.trim() == "1")
-        || mfg_dll.is_some_and(|v| !v.trim().is_empty())
+fn resolve_backend_streamline(fg_backend: Option<&str>) -> bool {
+    fg_backend.map(str::trim).is_some_and(|value| {
+        value.eq_ignore_ascii_case("streamline") || value.eq_ignore_ascii_case("sl")
+    })
 }
 
-/// Whether DLSS frame generation goes through Streamline: with
-/// `LARP_FG_BACKEND=streamline` (or `sl`), or automatically when
-/// `LARP_MFG_UNLOCKER=1` / `LARP_MFG_UNLOCKER_DLL` is set without an explicit
-/// `LARP_FG_BACKEND` override (since MFG Unlocker hooks Streamline).
+/// Use Streamline for DLSS frame generation when explicitly selected.
 pub fn backend_streamline() -> bool {
     static ON: OnceLock<bool> = OnceLock::new();
     *ON.get_or_init(|| {
-        let fg_backend = std::env::var("LARP_FG_BACKEND").ok();
-        let mfg_unlocker = std::env::var("LARP_MFG_UNLOCKER").ok();
-        let mfg_dll = std::env::var("LARP_MFG_UNLOCKER_DLL").ok();
-        let explicit = fg_backend.as_deref().map(str::trim).filter(|v| !v.is_empty());
-        let on = resolve_backend_streamline(
-            fg_backend.as_deref(),
-            mfg_unlocker.as_deref(),
-            mfg_dll.as_deref(),
-        );
+        let on = resolve_backend_streamline(std::env::var("LARP_FG_BACKEND").ok().as_deref());
         if on {
-            if explicit.is_some() {
-                tracing::info!("frame generation: Streamline backend asked for (LARP_FG_BACKEND=streamline)");
-            } else {
-                tracing::info!("frame generation: Streamline backend auto-enabled for MFG Unlocker (set LARP_FG_BACKEND=ngx to override)");
-            }
+            tracing::info!("frame generation: Streamline backend asked for (LARP_FG_BACKEND=streamline)");
         }
         on
     })
@@ -515,15 +493,11 @@ fn device_on_another_card_turns_streamline_off() {
 
 #[cfg(test)]
 #[test]
-fn resolve_backend_streamline_auto_enables_for_mfg_unless_explicitly_overridden() {
-    assert!(!resolve_backend_streamline(None, None, None));
-    assert!(!resolve_backend_streamline(None, Some("0"), None));
-    assert!(resolve_backend_streamline(Some("streamline"), None, None));
-    assert!(resolve_backend_streamline(Some("SL"), None, None));
-    assert!(resolve_backend_streamline(None, Some("1"), None));
-    assert!(resolve_backend_streamline(None, Some(" 1 "), None));
-    assert!(resolve_backend_streamline(None, None, Some(r"C:\mfg\MFGUnlocker.dll")));
-    assert!(!resolve_backend_streamline(Some("ngx"), Some("1"), Some(r"C:\mfg\MFGUnlocker.dll")));
+fn resolve_backend_streamline_requires_an_explicit_choice() {
+    assert!(!resolve_backend_streamline(None));
+    assert!(resolve_backend_streamline(Some("streamline")));
+    assert!(resolve_backend_streamline(Some(" SL ")));
+    assert!(!resolve_backend_streamline(Some("ngx")));
 }
 
 /// The host device is made: it is handed to Streamline, and the direct

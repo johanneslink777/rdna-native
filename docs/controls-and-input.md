@@ -34,8 +34,8 @@ Stock `larp` only supported keyboard-as-gamepad buttons with no mouse input. Our
 | **Phone / D-Pad** | `1` `2` `3` `4` *(or Arrow Keys)* | D-Pad Up / Down / Left / Right |
 | **Camera Mode / View** | `V` | View / Select |
 | **Pause / Map** | `Esc` / `P` / `M` | Menu / Start |
-| **MiniXS Settings Menu** | **`F1`** / **`F10`** | — |
-| **MiniXS Performance Overlay** | **`F3`** | — |
+| **RDNA Native Settings Menu** | **`F1`** / **`F10`** | — |
+| **RDNA Native Performance Overlay** | **`F3`** | — |
 | **Full-Res Backbuffer Screenshot** | **`F12`** | — |
 | **Borderless Window Toggle** | **`Alt + Enter`** | — |
 

@@ -5,7 +5,6 @@
 //!   `%LOCALAPPDATA%\victory\nvidia-sdk\Streamline\bin\x64` (or `--dir <path>`).
 //! - `get-fsr`: AMD FidelityFX SDK `v2.4.0` DX12 DLLs into
 //!   `%LOCALAPPDATA%\victory\amd-fidelityfx` (or `--dir <path>`).
-//!   (or `--dir <path>`).
 
 use std::io::Write;
 use std::path::{Path, PathBuf};

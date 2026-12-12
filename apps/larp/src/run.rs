@@ -306,8 +306,6 @@ pub fn run(
     larp_hle::runtime::set_title_dll_loader(Box::new(move |file| {
         late.load(file, &show).map_err(|e| format!("{e:#}"))
     }));
-    if std::env::var("LARP_NO_MODS").as_deref() != Ok("1") {
-    }
     // Start only after setup succeeds, immediately before title code can run.
     // The guard joins its worker before the mapped image is released.
     let _title_watchdog = quiet_title_watchdog(image.base(), &original_hash);
@@ -746,7 +744,7 @@ fn pick_prompt_style(
 /// The start options chosen in the settings menu (its own file beside the
 /// title's settings file, `larp_hle::settings`): each variable the
 /// environment does not set is set from it, each budget the command line
-/// does not give is taken from it. Run before the advisor, mods and title.
+/// does not give is taken from it. Run before the advisor and title.
 pub fn menu_choices(exe: &Path, stream: Option<u64>, card: Option<u64>) -> (Option<u64>, Option<u64>) {
     let Ok(cfg) = larp_core::Config::load() else { return (stream, card) };
     let title_dir = exe.parent().unwrap_or(Path::new("."));
@@ -803,7 +801,6 @@ pub fn menu_choices(exe: &Path, stream: Option<u64>, card: Option<u64>) -> (Opti
             "14" => Some("14"),
             _ => None,
         }),
-        ("mfg_unlocker", "LARP_MFG_UNLOCKER", |v| (v == "1").then_some("1")),
         ("weather_fix", "LARP_WEATHER_FIX", |v| (v == "1").then_some("1")),
         ("fg_backend", "LARP_FG_BACKEND", |v| match v {
             "ngx" => Some("ngx"),

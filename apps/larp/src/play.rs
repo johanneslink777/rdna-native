@@ -876,7 +876,6 @@ pub fn translate_victory_vars(env: &BTreeMap<String, String>) -> BTreeMap<String
         ("VICTORY_STREAMLINE_DIR", "LARP_STREAMLINE_DIR"),
         ("VICTORY_FIDELITYFX_DIR", "LARP_FSR_PATH"),
         ("VICTORY_FSR_VERSION", "LARP_FSR_VERSION"),
-        ("VICTORY_MFG_UNLOCKER_DLL", "LARP_MFG_UNLOCKER_DLL"),
         ("VICTORY_STREAM_BUDGET", "LARP_STREAM_BUDGET"),
         ("VICTORY_DSTORAGE_WORKERS", "LARP_DSTORAGE_WORKERS"),
         ("VICTORY_AUDIO_OFFLOAD", "LARP_AUDIO_OFFLOAD"),
@@ -943,7 +942,6 @@ pub fn translate_victory_vars(env: &BTreeMap<String, String>) -> BTreeMap<String
         ("VICTORY_OVERLAY", "LARP_PERF_OVERLAY"),
         ("VICTORY_SKIP_BINK", "LARP_SKIP_BINK"),
         ("VICTORY_NO_CONSOLE", "LARP_NO_CONSOLE"),
-        ("VICTORY_MFG_UNLOCKER", "LARP_MFG_UNLOCKER"),
     ] {
         if !has_larp(larp)
             && let Some(val) = get_vic(vic).and_then(parse_bool_flag)

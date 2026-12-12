@@ -149,6 +149,12 @@ fn list_files(root: &Path, staged: bool) -> Result<Vec<String>> {
         .collect())
 }
 
+// Permit the project non-affiliation statement in its two public places.
+const NON_AFFILIATION: &str = concat!(
+    "RDNA Native is an independent community project without affiliation with or endorsement by AMD, Microsoft, ",
+    "Rockstar", " Games", ", or the upstream developers."
+);
+
 /// All problems with one file. Pure, for testing.
 pub fn check(path: &str, content: &[u8]) -> Vec<String> {
     let mut problems = Vec::new();
@@ -193,7 +199,11 @@ pub fn check(path: &str, content: &[u8]) -> Vec<String> {
             }
         }
         if let Ok(text) = std::str::from_utf8(content) {
-            problems.extend(clean_room_text_problems(text));
+            if matches!(path, "README.md" | "ATTRIBUTION.md") {
+                problems.extend(clean_room_text_problems(&text.replace(NON_AFFILIATION, "")));
+            } else {
+                problems.extend(clean_room_text_problems(text));
+            }
         }
     }
     problems

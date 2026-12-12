@@ -11,10 +11,9 @@
 | `larp.exe nv-profile --mb 2048` *(or `1024`)* | Creates/updates the `"Larp (shader heap)"` NVIDIA driver profile (run from **Administrator** PowerShell/CMD). |
 | `larp.exe nv-profile --remove` | Removes the `"Larp (shader heap)"` NVIDIA profile (requires Administrator). |
 | `larp.exe zip-logs` | Bundles `logs/*.log`, `options.ini`, `controls.ini`, `crashes.log`, and `settings.ini` into `Larp\logs\larp-logs-<timestamp>.zip` with your Windows username stripped out. |
-| `MiniXS.exe get-d3d12 [--dir <PATH>]` | Downloads and installs Microsoft Direct3D 12 Agility SDK `1.620.2` (`D3D12Core.dll` + `d3d12SDKLayers.dll`) into `<exe_dir>\D3D12\`. |
-| `MiniXS.exe get-dlss [--dir <PATH>]` | Downloads NVIDIA Streamline `v2.14.16` + DLSS / DLSS-G DLLs into `%LOCALAPPDATA%\victory\nvidia-sdk\Streamline\bin\x64`. |
-| `MiniXS.exe get-fsr [--dir <PATH>]` | Downloads AMD FidelityFX SDK `v2.4.0` DX12 DLLs into `%LOCALAPPDATA%\victory\amd-fidelityfx`. |
-| `MiniXS.exe get-mfg [--dir <PATH>]` | Downloads MFG Unlocker `v1.7.2` into `%LOCALAPPDATA%\victory\mfg-unlocker`. |
+| `RDNANative.exe get-d3d12 [--dir <PATH>]` | Downloads and installs Microsoft Direct3D 12 Agility SDK `1.620.2` (`D3D12Core.dll` + `d3d12SDKLayers.dll`) into `<exe_dir>\D3D12\`. |
+| `RDNANative.exe get-dlss [--dir <PATH>]` | Downloads NVIDIA Streamline `v2.14.16` + DLSS / DLSS-G DLLs into `%LOCALAPPDATA%\victory\nvidia-sdk\Streamline\bin\x64`. |
+| `RDNANative.exe get-fsr [--dir <PATH>]` | Downloads AMD FidelityFX SDK `v2.4.0` DX12 DLLs into `%LOCALAPPDATA%\victory\amd-fidelityfx`. |
 | `larp.exe config` | Displays active `LARP_GAME_DIR`, `LARP_CACHE_DIR`, and `LARP_DATA_DIR` paths. |
 
 ---
@@ -65,14 +64,12 @@ Set these in `Larp\bin\launch.ps1` (or in your shell before running `larp.exe ru
 | `LARP_RAYMISS_SKIP` | `0`, `1` | `1` | Skips opaque/alpha `CS_RayMiss` dispatches when RT and specular fallback are both off (`VICTORY_RAYMISS_SKIP` maps here). |
 | `LARP_HDR_MAX_NITS` | `200..10000` | EDID | Overrides display peak luminance reported to the title in HDR10 mode. |
 | `LARP_HDR_PAPER_WHITE` | `80..500` | `150` | SDR HUD / UI brightness in nits when `LARP_HDR=1`. |
-| `LARP_MFG_UNLOCKER` | `0`, `1` | `0` | Loads `winmm.dll` from `mfg\` before D3D12/NGX init to unlock DLSS Frame Gen on RTX 30-series GPUs. |
-| `LARP_MFG_UNLOCKER_DLL` | `<path>` | unset | Explicit path to MFGUnlocker `winmm.dll`. |
 | `LARP_CVV` | `0`, `1`, `off`, `on` | `0` (`off`) | Opt-in NVIDIA NVAPI CPU-Visible VRAM (CVV) for NVIDIA GPUs with Resizable BAR / expanded BAR1 (> 256 MiB) when D3D12 `GPU_UPLOAD` is unavailable (e.g. RTX 20 Turing or Windows 10 / pre-24H2 RTX 30/40/50; also toggleable in `F1` / `F10` -> `nvapi_cvv`, applies on next start). |
 | `LARP_FSR_FG_VERSION` | a version the AMD runtime offers, by name or part of it (`3.1`, `4.0`, `3.1.6`), or `default` | unset: the newest the runtime offers (`3.1` on RDNA 4) | FSR frame generation: pins the version its context is made with (`ffxOverrideVersion`). Also selectable directly in `F1` / `F10 → Frames`. |
 | `LARP_FG_HUDLESS` | `0`, `off`, `false`, `no` to disable | on | Frame generation excludes the title's interface (DLSS-G `HUDLess` / FSR `HUDLessColor`) by capturing the frame before the UI composite. Set to `0` only if that capture misbehaves; frame generation then works as before it existed. |
 | `LARP_FG_PACE_MADE` | `0` to disable | on | Frame generation paces the shown frames from when the GPU has made the first generated one, not from the title's present. Before, the generated frame reached the screen a generation's GPU time late while the title's own frame kept its slot, so the gaps alternated short and long (judder at an even frame count). `0` restores the old timing. |
 | `LARP_FG_MIDFRAME` | `0` / `off` or `1` / `on` | on under Wine/Proton, off on native Windows | Single-queue 2x frame generation: holds the generated frame's submission until the midpoint of the graphics queue's estimated GPU work for the current frame, using a closed-loop frame-time estimator, so generated and real frames present evenly spaced without blocking on a mid-frame fence (`0` disables, `1` forces on native Windows). |
-| `LARP_FG_BACKEND` | `ngx`, `streamline` | `ngx` (auto-`streamline` when `LARP_MFG_UNLOCKER=1`) | Backend of DLSS frame generation (also selectable directly in `F1` / `F10 → Frames`). `ngx` is larp's own path (Windows and Wine alike). `streamline` loads NVIDIA Streamline (`sl.interposer.dll` + `sl.dlss_g`/`sl.reflex`/`sl.pcl`/`sl.common`, `nvngx_dlssg.dll`) before the device so DLSS-G generates and paces frames at each present and Reflex goes through Streamline. Auto-enabled when `LARP_MFG_UNLOCKER=1` / `LARP_MFG_UNLOCKER_DLL` is set (set `LARP_FG_BACKEND=ngx` to explicitly override). Anything missing: a warning and the plain present. |
+| `LARP_FG_BACKEND` | `ngx`, `streamline` | `ngx` | Backend of DLSS frame generation (also selectable directly in `F1` / `F10 → Frames`). `ngx` is larp's own path (Windows and Wine alike). `streamline` loads NVIDIA Streamline (`sl.interposer.dll` + `sl.dlss_g`/`sl.reflex`/`sl.pcl`/`sl.common`, `nvngx_dlssg.dll`) before the device so DLSS-G generates and paces frames at each present and Reflex goes through Streamline. Auto-enabled when `LARP_MFG_UNLOCKER=1` / `LARP_MFG_UNLOCKER_DLL` is set (set `LARP_FG_BACKEND=ngx` to explicitly override). Anything missing: a warning and the plain present. |
 | `LARP_STREAMLINE_DIR` | `<path>` | first holding `sl.interposer.dll` of `<exe>\streamline`, `<exe>\dlss`, `LARP_DLSS_PATH`, `%VICTORY_HOME%` / `%LOCALAPPDATA%\victory\nvidia-sdk\Streamline\bin\x64` | Streamline's folder (`LARP_FG_BACKEND=streamline` or MFG Unlocker). |
 | `LARP_STREAMLINE_VERIFY` | `0` to skip | on | Authenticode signature check of `sl.interposer.dll` before it is loaded (`LARP_FG_BACKEND=streamline` only). |
 | `LARP_STREAMLINE_LOG` | `<folder>` | unset | Streamline's own verbose log in that folder (`LARP_FG_BACKEND=streamline` only). |
@@ -105,7 +102,6 @@ Set these in `Larp\bin\launch.ps1` (or in your shell before running `larp.exe ru
 | `LARP_STACKS_AT_KILL` | `0`, `1` | `0` | Prints every thread's unwound stack to stderr on the first intentional zero-address write crash to help diagnose stalled threads. |
 | `LARP_IME_DETACH` | `0`, `1` | `1` | Detaches Windows IME context association on the title window so CJK/IME key presses do not stall input (`0` disables). |
 | `LARP_SOUND_THREADS` | `0`, `1` | `1` | Registers audio playback/decoder threads in Windows MMCSS `"Pro Audio"` via dynamically loaded `avrt.dll` (with `THREAD_PRIORITY_ABOVE_NORMAL` fallback) and paces 1–2 ms waits (`0` disables). |
-| `LARP_HOST_NAME` | `<file name>` (e.g. `host.exe`) | unset | From the start of `run --execute` until the mods are loaded (a `winmm.dll` proxy beside `larp.exe`, MFG Unlocker, `mods\`; a library loaded early, such as NVIDIA's, can pull the proxy in on its own), the process' main module goes by this file name, in the same folder, for mods that only start in a host program they know (`GetModuleFileNameW(NULL)` in their `DllMain`). Put back right after, so larp's own path is unchanged. `winmm.dll` is delay-loaded, so a proxy beside `larp.exe` is loaded by full path at that point instead of at process start; the log and the run summary name the `winmm.dll` in use. |
 | `LARP_TRAINER` | `0`, `1` | `0` | Maps Z-ROX shared controller-hold page at `0x5A52_4F58_0000`. |
 | `LARP_AMD_GLASS_PREPASS` | `0`, `1` | `0` on native Windows AMD, `1` elsewhere | Keeps breakable-glass shader `cad3ecfdcdcf2a7d` when `1` (`0` skips; defaulted to skipped only on native Windows AMD to prevent `amdxc64` crashes while allowing Wine/Proton RADV to keep it). |
 | `LARP_LEAVE_OUT` | `<hash1>,<hash2>` (optional `0x` prefix) | unset | Comma-separated 16-hex-char shader hashes whose pipelines should be skipped. Invalid non-empty entries are ignored and logged. |
@@ -186,7 +182,7 @@ Set these in `Larp\bin\launch.ps1` (or in your shell before running `larp.exe ru
 | `LARP_DXC_JOBS` | `1..16` | `min(cores, 4)` | Build-time worker cap for parallel `dxc` replacement shader compilation (`> 150 KiB` heavy shaders remain serialized). |
 | `LARP_EMPTY_TLAS_FALLBACK` | `0`, `1` | auto (`0` on native Windows AMD, `1` on NVIDIA/Intel/Wine) | Controls whether ray-query shaders bind a lightweight 0-instance empty TLAS when `LARP_HW_RT=0`. Defaulting off on native Windows AMD matches upstream RT-off dispatch dropping and avoids `0x887A0006` hangs while `ambient.rs` stand-ins remain active. |
 | `LARP_COPY_ENHANCED_BARRIER` | `0`, `1` | auto (`0` on AMD, `1` on NVIDIA/Intel) | Controls whether overlapping copy-queue runs use a single command list with `D3D12_BARRIER_TYPE_GLOBAL` enhanced barriers (`0` falls back to separate `ExecuteCommandLists` submissions per run, avoiding AMD SDMA `0x887A0006` hangs). |
-| `LARP_LAUNCHER_SYNC` | `0`, `1` (`on`/`true`/`yes`) | `1` via `MiniXS play`, `0` via direct `run` | Enables two-way Launcher ↔ `F1`/`F10` settings sync: launcher-passed `LARP_*` env vars and CLI flags seed the initial values shown in `F10` instead of locking those rows read-only, live-safe settings apply immediately, restart-only settings save safely for next launch, and edited keys are written atomically to `f10-sync.json` for the launcher to absorb. Set `0` to restore locked env-var behavior. |
+| `LARP_LAUNCHER_SYNC` | `0`, `1` (`on`/`true`/`yes`) | `1` via `RDNANative play`, `0` via direct `run` | Enables two-way Launcher ↔ `F1`/`F10` settings sync: launcher-passed `LARP_*` env vars and CLI flags seed the initial values shown in `F10` instead of locking those rows read-only, live-safe settings apply immediately, restart-only settings save safely for next launch, and edited keys are written atomically to `f10-sync.json` for the launcher to absorb. Set `0` to restore locked env-var behavior. |
 | `LARP_F10_SYNC_PATH` | `<file path>` | `<data_dir>\f10-sync.json` | Explicit output path for the atomic `f10-sync.json` delta file written when `LARP_LAUNCHER_SYNC=1` and settings are edited in `F1`/`F10`. |
 | `LARP_MOUSE_RAW_THREAD` | `0`, `1` | `1` (on) | Runs a dedicated `HWND_MESSAGE` raw-input thread (`minixs-raw-mouse`, `RIDEV_INPUTSINK`) to sample `WM_INPUT` mouse deltas independently of render-thread frame hiccups and prevent ADS/camera stutter; set `0` to fall back to the game window's message pump. |
 
@@ -194,3 +190,11 @@ Set these in `Larp\bin\launch.ps1` (or in your shell before running `larp.exe ru
 | Variable | Values | Default | Description |
 |---|---|---|---|
 | `LARP_WEATHER_FIX` | `1` to install | `0` (off) | Opt-in runtime fixes for the title's dynamic weather progression and seasonal schedule (also toggleable directly in `F1` / `F10 → Display`): a weather override's `persist_after_overtime` no longer outlives the preset it belongs to; a hold timer cleared mid-overtime is not re-armed by the following frames; a save whose persisted season fell behind the story's progression is re-synced once the title's own tables are up; and the day-0 pattern lookup no longer wraps to the previous day. All ten hook sites and the one byte patch are verified against the loaded image before anything is placed, so a build with no weather hook table, or a different image, installs nothing. Ported from [sov87/larp-weather-fix](https://github.com/sov87/larp-weather-fix) (GPL-3.0-or-later). |
+
+## RDNA Native controls
+
+| Variable | Purpose |
+| --- | --- |
+| `RDNA_CACHE_DIR` | Overrides the alpha cache directory. Takes precedence over `LARP_CACHE_DIR`. |
+| `RDNA_DATA_DIR` | Overrides the persistent data directory. Takes precedence over `LARP_DATA_DIR`. |
+| `RDNA_SHARED_FLIGHT_HAZARDS` | Enabled by default. Set to `0` for the copying fallback when benchmarking. |

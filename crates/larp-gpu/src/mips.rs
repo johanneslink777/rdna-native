@@ -2709,7 +2709,7 @@ pub fn level_image(handle: u64, level: u32) -> Option<CpuImage> {
                 }
                 // SAFETY: the upload memory's mapping holds each footprint
                 // (the buffer is kept under the lock held here).
-                let bytes = unsafe { tight(u.base, &at, plan.rows, plan.row_bytes) };
+                let bytes = unsafe { tight_upload(u.base, &at, plan.rows, plan.row_bytes) };
                 add(IMAGES_UPLOAD, 1);
                 Some(Got::Image(plan.image(bytes)))
             }
@@ -2859,6 +2859,104 @@ fn plan(shape: &Shape, hosted: &Hosted, level: u32) -> Option<Plan> {
         height: (d.Height >> host_level).max(1),
         depth,
     })
+}
+
+/// Pack immutable rows of an unsent upload. Write-combined memory can be
+/// expensive to read with ordinary cached loads. See larpcity/larp #6555.
+unsafe fn tight_upload(
+    base: *const u8,
+    parts: &[(u32, D3D12_PLACED_SUBRESOURCE_FOOTPRINT)],
+    rows: u32,
+    row_bytes: u32,
+) -> Vec<u8> {
+    #[cfg(target_arch = "x86_64")]
+    {
+        static STREAM: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+        let enabled = *STREAM.get_or_init(|| {
+            larp_core::switch::word("LARP_WC_MIP_READS", &["0", "1"]) != Some("0")
+                && std::arch::is_x86_feature_detected!("avx2")
+        });
+        if enabled
+            && row_bytes >= 32
+            && parts.iter().all(|(_, f)| {
+                base.wrapping_add(f.Offset as usize).addr().is_multiple_of(32)
+                    && f.Footprint.RowPitch.is_multiple_of(32)
+            })
+        {
+            // SAFETY: all rows are aligned and AVX2 is available. The caller
+            // holds the upload mapping and orders the producer's writes.
+            return unsafe { tight_upload_avx2(base, parts, rows, row_bytes) };
+        }
+    }
+    // SAFETY: the caller holds every footprint.
+    unsafe { tight(base, parts, rows, row_bytes) }
+}
+
+#[cfg(target_arch = "x86_64")]
+#[target_feature(enable = "avx2")]
+unsafe fn tight_upload_avx2(
+    base: *const u8,
+    parts: &[(u32, D3D12_PLACED_SUBRESOURCE_FOOTPRINT)],
+    rows: u32,
+    row_bytes: u32,
+) -> Vec<u8> {
+    use std::arch::x86_64::{_mm_mfence, _mm256_storeu_si256, _mm256_stream_load_si256};
+
+    let width = row_bytes as usize;
+    let end = width / 32 * 32;
+    let capacity = parts.iter().map(|(_, f)| f.Footprint.Depth as usize * rows as usize * width).sum();
+    let mut out: Vec<u8> = Vec::with_capacity(capacity);
+    // SAFETY: caller provides aligned, immutable mapped rows. Every load
+    // stays within its row and every store is within the reserved capacity.
+    unsafe {
+        _mm_mfence();
+        for (_, footprint) in parts {
+            let pitch = footprint.Footprint.RowPitch as usize;
+            for row in 0..footprint.Footprint.Depth as usize * rows as usize {
+                let src = base.add(footprint.Offset as usize + row * pitch);
+                let dst = out.spare_capacity_mut().as_mut_ptr().cast::<u8>();
+                for i in (0..end).step_by(32) {
+                    _mm256_storeu_si256(dst.add(i).cast(), _mm256_stream_load_si256(src.add(i).cast()));
+                }
+                std::ptr::copy_nonoverlapping(src.add(end), dst.add(end), width - end);
+                out.set_len(out.len() + width);
+            }
+        }
+        _mm_mfence();
+    }
+    out
+}
+
+#[test]
+fn upload_row_streaming_preserves_bytes_and_ignores_padding() {
+    #[repr(align(32))]
+    struct Aligned([u8; 1024]);
+    let data = Aligned(std::array::from_fn(|i| (i ^ (i >> 5)) as u8));
+    for (begin, pitch) in [(32, 96), (33, 96), (32, 97)] {
+        let footprint = |offset| D3D12_PLACED_SUBRESOURCE_FOOTPRINT {
+            Offset: offset,
+            Footprint: D3D12_SUBRESOURCE_FOOTPRINT {
+                Depth: 2,
+                RowPitch: pitch,
+                ..Default::default()
+            },
+        };
+        let parts = [(7, footprint(begin + 512)), (1, footprint(begin))];
+        for width in [15, 32, 65, 81] {
+            // SAFETY: each of the four rows per footprint is in the array.
+            let (expected, actual) = unsafe {
+                (tight(data.0.as_ptr(), &parts, 2, width),
+                 tight_upload(data.0.as_ptr(), &parts, 2, width))
+            };
+            assert_eq!(actual, expected, "offset {begin}, pitch {pitch}, width {width}");
+            #[cfg(target_arch = "x86_64")]
+            if begin == 32 && pitch == 96 && width >= 32 && std::arch::is_x86_feature_detected!("avx2") {
+                // SAFETY: the CPU supports AVX2 and these inputs are aligned.
+                let avx2 = unsafe { tight_upload_avx2(data.0.as_ptr(), &parts, 2, width) };
+                assert_eq!(avx2, expected);
+            }
+        }
+    }
 }
 
 /// The pieces `parts` (footprints from `base`) as one plain image: per

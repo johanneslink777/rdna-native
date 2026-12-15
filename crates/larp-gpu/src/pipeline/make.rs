@@ -2140,6 +2140,10 @@ fn progress() {
             match state.step(waiting, finished_total, hits_total, misses_total, hold, listed_queued, now) {
                 ProgressStep::None => {}
                 ProgressStep::Show { made, of, mode } => {
+                    if preload_active() {
+                        let (hits, misses) = crate::shader_cache::counts();
+                        tracing::info!("RDNA cache progress {made}/{of} pipelines · {} shader cache lookups ({misses} misses)", hits + misses);
+                    }
                     crate::overlay::show_at_top(progress_panel(made, of, mode));
                 }
                 ProgressStep::Hide => {

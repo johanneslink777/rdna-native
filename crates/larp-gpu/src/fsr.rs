@@ -474,15 +474,20 @@ pub(crate) fn dispatch(ctx: &Context, ctx_flags: u32, desc: *const u8, title_lis
                 );
             }
         }
-        for &(i, from, to) in &moved {
-            crate::barriers::title_transition(list, named[i] as usize, u32::MAX, to, from);
-        }
-        let Some(result) = result else { return };
+        // The translated shader-read layout also permits copies. Restoring
+        // a title UAV or depth-write layout before taking FG inputs does not.
+        let restore = || {
+            for &(i, from, to) in &moved {
+                crate::barriers::title_transition(list, named[i] as usize, u32::MAX, to, from);
+            }
+        };
+        let Some(result) = result else { restore(); return };
         // The runtime left the list in a state of its own.
         state.after_foreign(list);
         // The list's run needs the context: destroyed only after it.
         list.hold(Box::new(runtime.clone()));
         if result != ffx::OK {
+            restore();
             once_failed("dispatching", result);
             crate::cardzones::own(list, crate::cardzones::AFTER_UPSCALER);
             return;
@@ -509,6 +514,7 @@ pub(crate) fn dispatch(ctx: &Context, ctx_flags: u32, desc: *const u8, title_lis
                 vectors_at_output: ctx_flags & DISPLAY_RESOLUTION_MV != 0,
             },
         );
+        restore();
         crate::cardzones::own(list, crate::cardzones::AFTER_UPSCALER);
     });
     if !ran {

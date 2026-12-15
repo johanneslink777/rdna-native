@@ -830,7 +830,13 @@ pub unsafe fn applying(block: *mut u8) {
         let Some(was) = (unsafe { get(block, o.def.target) }) else {
             continue;
         };
-        match o.written() {
+        let mut requested = o.written();
+        if o.def.env == Some("LARP_FRAME_RATE") {
+            let fps = requested.unwrap_or(f64::from(larp_gpu::frame::UNLIMITED)) as u32;
+            larp_gpu::frame::set_limit(fps);
+            requested = Some(f64::from(fps));
+        }
+        match requested {
             None => o.title = Some(was),
             Some(v) => {
                 if first {

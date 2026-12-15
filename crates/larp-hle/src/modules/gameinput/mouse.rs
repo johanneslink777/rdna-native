@@ -714,6 +714,8 @@ const MB_X2: u32 = 1 << 4;
 
 #[derive(Clone, Debug, PartialEq)]
 struct Bindings {
+    pc: bool,
+    camera_toggle: u8,
     // Map of virtual key code -> button bit
     buttons: Vec<(u8, u32)>,
     /// Keys or side mouse buttons that press LS + RS simultaneously (Focus / Special).
@@ -1068,10 +1070,12 @@ fn build_bindings(custom: &HashMap<String, String>) -> Bindings {
     push_bind(&["dpaddown", "dpad_down"], 0x28, DOWN);
     push_bind(&["dpadleft", "dpad_left"], 0x25, LEFT);
     push_bind(&["dpadright", "dpad_right"], 0x27, RIGHT);
-    buttons.push((b'1', UP));
-    buttons.push((b'2', DOWN));
-    buttons.push((b'3', LEFT));
-    buttons.push((b'4', RIGHT));
+    if !custom.get("rdna_pc").is_some_and(|v| v == "1") {
+        buttons.push((b'1', UP));
+        buttons.push((b'2', DOWN));
+        buttons.push((b'3', LEFT));
+        buttons.push((b'4', RIGHT));
+    }
 
     let single_key = |names: &[&str], default: u8| -> u8 {
         for &name in names {
@@ -1096,6 +1100,8 @@ fn build_bindings(custom: &HashMap<String, String>) -> Bindings {
     };
 
     Bindings {
+        pc: custom.get("rdna_pc").is_some_and(|v| v == "1"),
+        camera_toggle: single_key(&["camera_toggle"], 0),
         buttons,
         focus_vks: key_for(&["focus"], 0x14),
         left_trigger_vk: single_key(&["lt", "aim_key"], b'Z'),
@@ -1292,9 +1298,8 @@ fn store() -> &'static Mutex<LiveStore> {
         if let Ok(cwd) = std::env::current_dir() {
             candidates.push(cwd.join("controls.ini"));
         }
-        let mut tried: Vec<String> = Vec::new();
+
         for path in &candidates {
-            tried.push(path.display().to_string());
             if let Some(text) = read_controls(path) {
                 custom = parse_ini_text(&text);
                 raw_text = text;
@@ -1307,11 +1312,10 @@ fn store() -> &'static Mutex<LiveStore> {
                 break;
             }
         }
-        if custom.is_empty() {
-            tracing::warn!(
-                searched = %tried.join("; "),
-                "no controls.ini found (default keybinds in use). To customise keys, copy controls.example.ini to controls.ini in your Larp folder (next to options.ini), or set LARP_CONTROLS_INI to its full path"
-            );
+        if loaded_path.is_none() {
+            raw_text = include_str!("pc.ini").to_owned();
+            custom = parse_ini_text(&raw_text);
+            tracing::info!("RDNA Native PC controls · title Default scheme");
         }
 
         if let Some(v) = custom
@@ -1430,6 +1434,9 @@ fn store() -> &'static Mutex<LiveStore> {
             .or_else(|| custom.get("keyboard_layout").and_then(|v| KeyboardLayout::parse(v)))
             .unwrap_or(KeyboardLayout::Auto);
         tracing::info!(
+            rdna_pc = bindings.pc,
+            keyboard_driving,
+            ads_sens,
             sensitivity = sens,
             invert_y,
             wheel_invert = wheel_inv,
@@ -2115,6 +2122,39 @@ pub fn bound_keys() -> Vec<(larp_core::pad::PadControl, Vec<u8>)> {
     bound_keys_of(&cfg)
 }
 
+pub(super) fn camera_held(keys: &[KeyState]) -> bool {
+    if !mnk_enabled() || crate::settings::is_open() {
+        return false;
+    }
+    let vk = load_config().camera_toggle;
+    vk != 0 && key_held(keys, vk)
+}
+
+pub fn driver_keys() -> Option<Vec<(larp_core::pad::PadControl, Vec<u8>)>> {
+    let cfg = load_config();
+    (cfg.pc && keyboard_driving_wanted()).then(|| driver_keys_of(&cfg))
+}
+
+fn driver_keys_of(cfg: &Bindings) -> Vec<(larp_core::pad::PadControl, Vec<u8>)> {
+    use larp_core::pad::PadControl as C;
+    let mut keys = bound_keys_of(cfg);
+    for (control, vks) in &mut keys {
+        *vks = match *control {
+            C::LeftTrigger => vec![cfg.move_down],
+            C::RightTrigger => vec![cfg.move_up],
+            C::A => vec![cfg.handbrake_vk],
+            C::B => cfg.headlights_vks.clone(),
+            C::LeftStick => cfg.horn_vks.clone(),
+            C::LeftStickUp => vec![0x10],
+            C::LeftStickDown => vec![0x11],
+            C::RightShoulder => vec![cfg.right_trigger_vk],
+            C::Right => vec![0x27],
+            _ => continue,
+        };
+    }
+    keys
+}
+
 fn bound_keys_of(cfg: &Bindings) -> Vec<(larp_core::pad::PadControl, Vec<u8>)> {
     use larp_core::pad::PadControl as C;
     // Virtual keys of the mouse buttons, as `prompts::key_label` names them.
@@ -2161,7 +2201,7 @@ fn bound_keys_of(cfg: &Bindings) -> Vec<(larp_core::pad::PadControl, Vec<u8>)> {
         }
     };
     let trigger_keys = |vk: u8, hard_vk: u8| -> Vec<u8> {
-        if is_mouse_vk(vk) {
+        if cfg.pc || is_mouse_vk(vk) {
             one(vk)
         } else {
             then(vec![hard_vk], &[vk])
@@ -3471,6 +3511,9 @@ pub fn handle_window_message(
                 && !menu_open
                 && !REBIND_CAPTURING.load(Ordering::Relaxed)
             {
+                if larp_gpu::overlay::recording::key_down(wparam) {
+                    return true;
+                }
                 if wparam == 0x74 /* VK_F5 */ {
                     let next = !FORCE_ON_FOOT_MODE.fetch_xor(true, Ordering::SeqCst);
                     tracing::info!(active = next, "mouse: force on-foot mode toggled (F5)");
@@ -3715,9 +3758,10 @@ fn apply_driving_overrides(
             *left_trigger = (*left_trigger).max(on(cfg.move_down));
             *right_trigger = (*right_trigger).max(on(cfg.move_up));
         } else {
-            *left_trigger = on(cfg.left_trigger_vk).max(on(cfg.move_down));
-            *right_trigger = on(cfg.right_trigger_vk).max(on(cfg.move_up));
-            if (mb & MB_LEFT) != 0 {
+            // With explicit PC bindings a rebound shoot or aim key must never drive.
+            *left_trigger = if cfg.pc { on(cfg.move_down) } else { on(cfg.left_trigger_vk).max(on(cfg.move_down)) };
+            *right_trigger = if cfg.pc { on(cfg.move_up) } else { on(cfg.right_trigger_vk).max(on(cfg.move_up)) };
+            if if cfg.pc { bound_vk_held(keys, mb, cfg.right_trigger_vk) } else { mb & MB_LEFT != 0 } {
                 *buttons |= RIGHT_SHOULDER;
             }
         }
@@ -3944,6 +3988,9 @@ pub(super) fn mnk_pad(keys: &[KeyState]) -> PadState {
     }
 
     let cinematic = driving && crate::vehicle::is_cinematic_camera_active();
+    if cfg.pc {
+        larp_game::prompts::set_driving(driving && !cinematic && !wheel_open && !map_open);
+    }
     let mut buttons = if flying {
         eval_flight_buttons(&cfg, keys, mb, direct_active)
     } else {
@@ -3955,9 +4002,9 @@ pub(super) fn mnk_pad(keys: &[KeyState]) -> PadState {
     // is not itself bound to a mouse button and, in the pilot's seat, while no
     // flight binding (e.g. `flight_fire = Mouse1`) claims that key or button.
     let mut left_trigger =
-        trigger_for_seat(keys, mb, cfg.left_trigger_vk, MB_RIGHT, 0x02, flying, &cfg.flight);
+        trigger_for_seat(keys, mb, cfg.left_trigger_vk, if cfg.pc { 0 } else { MB_RIGHT }, 0x02, flying, &cfg.flight);
     let mut right_trigger =
-        trigger_for_seat(keys, mb, cfg.right_trigger_vk, MB_LEFT, 0x01, flying, &cfg.flight);
+        trigger_for_seat(keys, mb, cfg.right_trigger_vk, if cfg.pc { 0 } else { MB_LEFT }, 0x01, flying, &cfg.flight);
 
     // A zooming scope takes the wheel. Check the toggle first so we skip game-memory
     // reads when disabled, and read seat/weapon only while aim is held.
@@ -3972,12 +4019,17 @@ pub(super) fn mnk_pad(keys: &[KeyState]) -> PadState {
         false
     };
     let wheel = WHEEL_ACCUM.swap(0, Ordering::Relaxed);
-    buttons |= wheel_buttons(
-        &mut SCOPE_ZOOM.lock().unwrap_or_else(|e| e.into_inner()),
-        wheel,
-        zooming,
-        super::now(),
-    );
+    // The title uses LT/RT to step through weapons within the open radial slot.
+    if cfg.pc && wheel_open && !map_open && wheel != 0 {
+        if wheel > 0 { left_trigger = 1.0; } else { right_trigger = 1.0; }
+    } else {
+        buttons |= wheel_buttons(
+            &mut SCOPE_ZOOM.lock().unwrap_or_else(|e| e.into_inner()),
+            wheel,
+            zooming,
+            super::now(),
+        );
+    }
     let mut left_y = on(cfg.move_up) - on(cfg.move_down);
     let mut left_x = on(cfg.move_right) - on(cfg.move_left);
     if driving {
@@ -4033,7 +4085,8 @@ pub(super) fn mnk_pad(keys: &[KeyState]) -> PadState {
     let unarmed = if weapon_extras && on_foot { crate::vehicle::is_unarmed() } else { None };
     apply_lmb_melee(on_foot, wheel_open, mb, LMB_MELEE.load(Ordering::Relaxed), unarmed, &mut buttons);
     ARMED_AIMING.store(
-        on_foot && !wheel_open && unarmed == Some(false) && left_trigger > 0.5,
+        !wheel_open && ((on_foot && unarmed == Some(false) && left_trigger > 0.5)
+            || (cfg.pc && driving && !cinematic && bound_vk_held(keys, mb, cfg.left_trigger_vk))),
         Ordering::Relaxed,
     );
 
@@ -4069,7 +4122,7 @@ pub(super) fn mnk_pad(keys: &[KeyState]) -> PadState {
 
     // Keyboard arrow-style fallback for right stick (I/J/K/L) normalized to unit circle
     // so diagonal minigame sweeps stay circular instead of sqrt(2) corners.
-    if rx == 0.0 && ry == 0.0 {
+    if !cfg.pc && rx == 0.0 && ry == 0.0 {
         (rx, ry) = ijkl_right_stick(keys, flying, &cfg.flight);
     }
 
@@ -4130,6 +4183,8 @@ mod tests {
 
     fn default_bindings() -> Bindings {
         Bindings {
+            pc: false,
+            camera_toggle: 0,
             buttons: vec![
                 (0x1B, MENU),
                 (b'V', VIEW),
@@ -4174,6 +4229,31 @@ mod tests {
             .find(|(c, _)| *c == control)
             .map(|(_, keys)| keys.clone())
             .unwrap_or_default()
+    }
+
+    #[test]
+    fn pc_default_layout_and_driver_prompts_match_emitted_controls() {
+        use larp_core::pad::PadControl as C;
+        let ini = parse_ini_text(include_str!("pc.ini"));
+        let cfg = build_bindings(&ini);
+        assert!(cfg.pc && ini["keyboard_driving"] == "1");
+        assert_eq!(cfg.camera_toggle, b'V');
+        for (vk, button) in [(0xA0, LEFT_STICK), (0x20, A), (b'F', Y), (b'R', X),
+            (b'Q', RIGHT_SHOULDER), (0xA2, B), (9, LEFT_SHOULDER), (0xA4, DOWN),
+            (0x26, UP), (0x1B, MENU), (b'E', RIGHT)] {
+            assert_eq!(eval_buttons(&cfg, &[ks(vk)], 0, false, false, true), button);
+        }
+        let driver = driver_keys_of(&cfg);
+        for (c, vk) in [(C::LeftTrigger,b'S'), (C::RightTrigger,b'W'), (C::LeftStick,b'E'), (C::A,32)] {
+            assert_eq!(keys_of(&driver, c), [vk]);
+        }
+        assert_eq!(eval_buttons(&cfg, &[ks(b'E')], 0, true, false, true), LEFT_STICK);
+        for (key, mouse, brake, gas, fire) in [(b'W',0,0.,1.,0), (b'S',0,1.,0.,0),
+            (0,MB_RIGHT,0.,0.,0), (0,MB_LEFT,0.,0.,RIGHT_SHOULDER)] {
+            let (mut buttons, mut lt, mut rt, mut y) = (0, 0., 0., 0.);
+            apply_driving_overrides(&cfg, &[ks(key)], mouse, false, false, &mut buttons, &mut lt, &mut rt, &mut y);
+            assert_eq!((lt,rt,buttons), (brake,gas,fire));
+        }
     }
 
     #[test]

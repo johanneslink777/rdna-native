@@ -65,7 +65,7 @@ $DxcPath = (Resolve-Path -LiteralPath $DxcPath).Path
 if ($env:VSCMD_ARG_TGT_ARCH -notin @('x64', 'amd64') -or !(Get-Command cl.exe -ErrorAction SilentlyContinue)) {
     $vswhere = Join-Path ${env:ProgramFiles(x86)} 'Microsoft Visual Studio\Installer\vswhere.exe'
     if (!(Test-Path -LiteralPath $vswhere -PathType Leaf)) {
-        throw 'Visual Studio Build Tools were not found. See docs/local-development.md.'
+        throw 'Visual Studio Build Tools were not found. See docs/build-and-setup.md.'
     }
     $vsRoot = & $vswhere -latest -products '*' -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath
     if ($LASTEXITCODE -ne 0 -or !$vsRoot) {
@@ -77,7 +77,7 @@ if (!(Get-Command cl.exe -ErrorAction SilentlyContinue) -or !$env:WindowsSdkDir)
     throw 'The developer shell is missing the MSVC compiler or Windows SDK. Check the Visual Studio Installer components.'
 }
 if (!(Get-Command cargo.exe -ErrorAction SilentlyContinue)) {
-    throw 'Install Rust with rustup and reopen PowerShell. See docs/local-development.md.'
+    throw 'Install Rust with rustup and reopen PowerShell. See docs/build-and-setup.md.'
 }
 
 function Invoke-Checked {

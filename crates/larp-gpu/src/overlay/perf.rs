@@ -127,7 +127,11 @@ static PRESENTS: AtomicU64 = AtomicU64::new(0);
 
 /// A swap chain present was made.
 pub(crate) fn presented() {
-    PRESENTS.fetch_add(1, Ordering::Relaxed);
+    presented_frames(1);
+}
+
+pub(crate) fn presented_frames(count: u32) {
+    PRESENTS.fetch_add(u64::from(count), Ordering::Relaxed);
 }
 
 /// The frame line's figures of its last second, as f32 bits (NaN before
@@ -571,21 +575,28 @@ mod sampler {
     }
 
     impl Sampler {
-        /// Compact 3-row performance HUD (`LARP_PERF_OVERLAY=mini` or second F3 tap):
+        fn rate_rows(&self, n: u32, sum: f32) -> Vec<Row> {
+            let rendered = if n > 0 && sum > 0.0 {
+                format!("{:.1} FPS  {:.1} ms", n as f32 * 1000. / sum, sum / n as f32)
+            } else { "--".into() };
+            let displayed = match (self.presents.front(), self.presents.back()) {
+                (Some(&(a, x)), Some(&(b, y))) if b > a => format!("{:.1} FPS", (y-x) as f64 / (b-a).as_secs_f64()),
+                _ => "--".into(),
+            };
+            let cap = crate::frame::cap_fps().map_or_else(|| "Uncapped".into(), |fps| format!("{fps:.0} FPS"));
+            let fg = if crate::xefg::presents() {
+                crate::xefg::status().map_or_else(|| "XeSS idle".into(), |(_,m)| format!("XeSS {m}x"))
+            } else if let Some(generator) = crate::dlssfg::running() {
+                format!("{} {}x", generator.name(), crate::dlssfg::generated_each()+1)
+            } else { "Off".into() };
+            let sr = if crate::dlss::wanted() && crate::dlss::upscaler() == crate::dlss::FSR { "FSR" } else { "Title" };
+            vec![line("Rendered", rendered, Tone::Value), line("Displayed", displayed, Tone::Rgb(GENERATED)),
+                 line("Render limit", cap, Tone::Value), line("Upscaler / FG", format!("{sr} / {fg}"), Tone::Value)]
+        }
+
+        /// Compact performance HUD (`LARP_PERF_OVERLAY=mini` or second F3 tap):
         /// FPS (+ FG) & ms, 1% low & bottleneck, VRAM & RAM (plus shaders if compiling).
         fn mini_panel(&mut self) -> Panel {
-            let each = crate::dlssfg::generated_each();
-            let xess = crate::xefg::status().map(|(_, shown_each)| shown_each);
-            let shown = match (self.presents.front(), self.presents.back()) {
-                (Some(&(t0, c0)), Some(&(t1, c1))) if (each > 0 || xess.is_some()) && t1 > t0 => {
-                    let rate = (c1 - c0) as f64 / t1.duration_since(t0).as_secs_f64();
-                    Some(match xess {
-                        Some(shown_each) => rate * f64::from(shown_each),
-                        None => rate,
-                    })
-                }
-                _ => None,
-            };
             let (mut n, mut sum) = (0u32, 0.0f32);
             for &ms in self.times.iter().rev() {
                 if sum >= RATE_OVER_MS {
@@ -593,24 +604,7 @@ mod sampler {
                 }
                 (n, sum) = (n + 1, sum + ms);
             }
-            let mut head = Vec::new();
-            if n > 0 {
-                let rate = format!("{:.0}", n as f32 * 1000.0 / sum);
-                let mut after = rate.chars().count() as u16 * 2 + 1;
-                head.push(span(0, rate, Tone::Heading));
-                if let Some(shown) = shown {
-                    let shown = format!("({shown:.0})");
-                    let width = shown.chars().count() as u16;
-                    head.push(span(after, shown, Tone::Rgb(GENERATED)));
-                    after += width + 1;
-                }
-                head.push(span(after, "fps", Tone::Dim));
-                head.push(right(format!("{:.1} ms", sum / n as f32), Tone::Value));
-            } else {
-                head.push(span(0, "-", Tone::Dim));
-                head.push(span(3, "fps", Tone::Dim));
-            }
-            let mut rows = vec![Row { band: Band::Head, spans: head }];
+            let mut rows = self.rate_rows(n, sum);
 
             // Row 2: 1% low (left) + active bottleneck (right).
             self.minute_scratch.clear();
@@ -668,18 +662,6 @@ mod sampler {
             // The title's frames: the last second's rate, large, and its
             // frame time; after the rate, in brackets, what the swap chain
             // was given while frame generation runs.
-            let each = crate::dlssfg::generated_each();
-            let xess = crate::xefg::status().map(|(_, shown_each)| shown_each);
-            let shown = match (self.presents.front(), self.presents.back()) {
-                (Some(&(t0, c0)), Some(&(t1, c1))) if (each > 0 || xess.is_some()) && t1 > t0 => {
-                    let rate = (c1 - c0) as f64 / t1.duration_since(t0).as_secs_f64();
-                    Some(match xess {
-                        Some(shown_each) => rate * f64::from(shown_each),
-                        None => rate,
-                    })
-                }
-                _ => None,
-            };
             let (mut n, mut sum) = (0u32, 0.0f32);
             for &ms in self.times.iter().rev() {
                 if sum >= RATE_OVER_MS {
@@ -688,24 +670,7 @@ mod sampler {
                 (n, sum) = (n + 1, sum + ms);
             }
             let longest = self.times.iter().copied().fold(0.0f32, f32::max);
-            let mut head = Vec::new();
-            if n > 0 {
-                let rate = format!("{:.0}", n as f32 * 1000.0 / sum);
-                let mut after = rate.chars().count() as u16 * 2 + 1;
-                head.push(span(0, rate, Tone::Heading));
-                if let Some(shown) = shown {
-                    let shown = format!("({shown:.0})");
-                    let width = shown.chars().count() as u16;
-                    head.push(span(after, shown, Tone::Rgb(GENERATED)));
-                    after += width + 1;
-                }
-                head.push(span(after, "fps", Tone::Dim));
-                head.push(right(format!("{:.1} ms", sum / n as f32), Tone::Value));
-            } else {
-                head.push(span(0, "-", Tone::Dim));
-                head.push(span(3, "fps", Tone::Dim));
-            }
-            let mut rows = vec![Row { band: Band::Head, spans: head }];
+            let mut rows = self.rate_rows(n, sum);
             // The frames' times, a bar each, the top of the graph the
             // longest (at least 33.3 ms, a frame at 30 fps); one more than
             // half again as long as the median is a hitch.

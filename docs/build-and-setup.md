@@ -2,8 +2,6 @@
 
 ## Compile on Windows x64
 
-For a fresh Windows 11 checkout, use the [local development setup](local-development.md).
-
 Install Visual Studio Build Tools with the C++ workload and Windows SDK, rustup, and Microsoft DXC.
 The repository pins Rust in `rust-toolchain.toml` and dependency versions in `Cargo.lock`.
 CI uses Microsoft DXC v1.9.2602, archive `dxc_2026_02_20.zip`, and verifies SHA-256
@@ -21,8 +19,7 @@ cargo test --release --locked --target x86_64-pc-windows-msvc -p rdna-native --l
 ```
 
 The resulting executable is `target\x86_64-pc-windows-msvc\release\RDNANative.exe`.
-On a tagged build, [the Windows workflow](../.github/workflows/release.yml) packages that PE32+ executable
-alongside its SHA-256, license and upstream notices.
+The [Windows workflow](../.github/workflows/release.yml) packages the runtime and launcher together. See the [release guide](releases.md) for the ZIP layout.
 
 ## Runtime dependencies
 
@@ -36,7 +33,3 @@ instructions before acquiring optional dependencies.
 `LARP_CACHE_DIR` and `LARP_DATA_DIR` still work. With neither alias set, the shader cache uses a new
 `%LOCALAPPDATA%\rdna-native\cache` root and saves keep using the inherited data directory.
 Back up saves before testing an alpha.
-
-For a matched performance check, use one executable, seed its warm cache, and repeat the same save and route.
-Compare `RDNA_SHARED_FLIGHT_HAZARDS=1` with `0` using frame generation disabled, a fixed preset and hardware RT.
-Log frame-time percentiles and CPU submission preparation before interpreting an FPS difference.

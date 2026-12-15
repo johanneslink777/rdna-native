@@ -695,8 +695,9 @@ where
     }
 
     if let Some(fps) = args.fps {
-        if !(1..=1000).contains(&fps) {
-            bail!("invalid --fps '{fps}': expected 1..=1000");
+        let fps = if fps == 0 { 1000 } else { fps };
+        if fps > 1000 {
+            bail!("invalid --fps '{fps}': expected 0..=1000");
         }
         if !has_non_empty(base_env, "LARP_FRAME_RATE")
             && !has_non_empty(&explicit_set, "LARP_FRAME_RATE")

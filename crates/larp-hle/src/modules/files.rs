@@ -138,10 +138,8 @@ fn verbatim(root: &[u16], tail: &[u16]) -> Vec<u16> {
 /// The host path, NUL-terminated, for `path` (without its NUL) if it is on
 /// a virtual drive.
 pub(crate) fn translate(path: &[u16]) -> Option<Vec<u16>> {
-    let (prefix, rest) = match path.strip_prefix(&VERBATIM[..]) {
-        Some(rest) => (&VERBATIM[..], rest),
-        None => (&[][..], path),
-    };
+    let verbatim_path = path.strip_prefix(&VERBATIM[..]);
+    let rest = verbatim_path.unwrap_or(path);
     let &[letter, colon, ..] = rest else {
         return None;
     };
@@ -153,27 +151,52 @@ pub(crate) fn translate(path: &[u16]) -> Option<Vec<u16>> {
     let drives = drives();
     let (_, root) = drives.iter().find(|(l, _)| *l == letter)?;
     let tail = &rest[2..];
-    if prefix.is_empty() && root.len() + tail.len() >= LONG {
+    if verbatim_path.is_some() || root.starts_with(&VERBATIM) || root.len() + tail.len() >= LONG {
         let mut out = verbatim(root, tail);
+        if tail.is_empty() || tail.last().is_some_and(|c| SEPARATORS.contains(c)) {
+            out.push(b'\\'.into());
+        }
         out.push(0);
         return Some(out);
     }
-    let mut out = prefix.to_vec();
-    out.extend_from_slice(root);
+    let mut out = root.clone();
     // `X:` and `X:name` are relative to the root.
     if !tail.first().is_some_and(|c| SEPARATORS.contains(c)) {
         out.push(b'\\'.into());
     }
-    let verbatim = !prefix.is_empty();
-    out.extend(tail.iter().map(|&c| {
-        if verbatim && c == u16::from(b'/') {
-            b'\\'.into()
-        } else {
-            c
-        }
-    }));
+    out.extend_from_slice(tail);
     out.push(0);
     Some(out)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::os::windows::ffi::OsStringExt;
+
+    #[test]
+    fn canonical_mount_opens_files_through_plain_and_verbatim_title_paths() {
+        let root = std::env::temp_dir().join(format!("rdna-title-mount-{}", std::process::id()));
+        std::fs::create_dir(&root).unwrap();
+        std::fs::create_dir(root.join("audio")).unwrap();
+        std::fs::write(root.join("audio").join("resource.bin"), b"fixture").unwrap();
+        let canonical = std::fs::canonicalize(&root).unwrap();
+        mount_at('Y', &canonical);
+        for title in [
+            r"Y:\audio\resource.bin",
+            r"Y:/audio/./resource.bin",
+            r"\\?\Y:/audio/data/../resource.bin",
+        ] {
+            let translated = translate(&title.encode_utf16().collect::<Vec<_>>()).unwrap();
+            let host = std::ffi::OsString::from_wide(&translated[..translated.len() - 1]);
+            assert_eq!(std::fs::read(host).unwrap(), b"fixture", "{title}");
+        }
+        let root_path = translate(&"Y:".encode_utf16().collect::<Vec<_>>()).unwrap();
+        assert_eq!(root_path[root_path.len() - 2], b'\\'.into());
+        std::fs::remove_file(root.join("audio").join("resource.bin")).unwrap();
+        std::fs::remove_dir(root.join("audio")).unwrap();
+        std::fs::remove_dir(root).unwrap();
+    }
 }
 
 /// A title's wide path: the host path when it is on a virtual drive, else

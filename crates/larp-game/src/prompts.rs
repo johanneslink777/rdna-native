@@ -39,6 +39,7 @@ pub enum Style {
     KeyCaps = 1,
     /// A PlayStation pad's symbols, in the title's own button frames.
     PlayStation = 2,
+    Driver = 3,
 }
 
 impl Style {
@@ -47,6 +48,7 @@ impl Style {
         match v {
             1 => Self::KeyCaps,
             2 => Self::PlayStation,
+            3 => Self::Driver,
             _ => Self::Xbox,
         }
     }
@@ -64,6 +66,9 @@ impl Style {
         match self {
             Self::Xbox => Ok(movie.to_vec()),
             Self::KeyCaps => key_caps(movie, glyph),
+            Self::Driver => draw_caps(movie, glyph, |controls| {
+                labels_for(DRIVER_KEYS.get().map(Vec::as_slice), controls)
+            }),
             Self::PlayStation => playstation::playstation(movie, glyph),
         }
     }
@@ -79,7 +84,12 @@ pub fn configure_style(initial: Style, dynamic: bool) {
 
 #[must_use]
 pub fn active_style() -> Style {
-    Style::from_u8(ACTIVE_STYLE.load(Ordering::Acquire))
+    let style = Style::from_u8(ACTIVE_STYLE.load(Ordering::Acquire));
+    if style == Style::KeyCaps && DRIVING.load(Ordering::Relaxed) && DRIVER_KEYS.get().is_some() {
+        Style::Driver
+    } else {
+        style
+    }
 }
 
 pub fn set_active_style(style: Style) -> bool {
@@ -277,6 +287,17 @@ pub fn use_printed_letters(printed: [u8; 26]) -> bool {
 
 /// The keys F1's MOUSE AND KEYBOARD binds to each control (`bindings.ini`),
 /// when it is on: the prompts show those in place of the stand-in pad's.
+static DRIVING: AtomicBool = AtomicBool::new(false);
+static DRIVER_KEYS: OnceLock<Vec<(PadControl, Vec<u8>)>> = OnceLock::new();
+
+pub fn use_driver_keys(keys: Vec<(PadControl, Vec<u8>)>) {
+    let _ = DRIVER_KEYS.set(keys);
+}
+
+pub fn set_driving(enabled: bool) {
+    DRIVING.store(enabled, Ordering::Relaxed);
+}
+
 static BOUND_KEYS: OnceLock<Vec<(PadControl, Vec<u8>)>> = OnceLock::new();
 
 /// Has the prompts show `keys` (each control's keys, first choice first)
@@ -542,6 +563,14 @@ pub(crate) fn key_caps(
     movie: &[u8],
     glyph: &dyn Fn(char) -> Option<Glyph>,
 ) -> Result<Vec<u8>, Refusal> {
+    draw_caps(movie, glyph, input_labels)
+}
+
+fn draw_caps(
+    movie: &[u8],
+    glyph: &dyn Fn(char) -> Option<Glyph>,
+    input_labels: impl Fn(&[PadControl]) -> Option<Vec<&'static str>>,
+) -> Result<Vec<u8>, Refusal> {
     let Icons { movie, icons } = read_icons(movie)?;
     // The font is asked for each character once.
     let mut asked = HashSet::new();
@@ -565,7 +594,7 @@ pub(crate) fn key_caps(
         let [back, front, rest @ ..] = shapes.as_slice() else {
             continue;
         };
-        let Some(keys) = controls(*number).and_then(input_labels) else {
+        let Some(keys) = controls(*number).and_then(&input_labels) else {
             continue;
         };
         let Some(label) = label(&keys, &glyphs).and_then(|label| gfx::shape(*front, BLACK, &label))

@@ -328,6 +328,7 @@ pub(crate) fn end_title(why: &'static str, then: Box<dyn FnOnce() + Send>) {
         let mut then = then.lock().unwrap_or_else(|e| e.into_inner());
         tracing::info!("title: ending ({how})");
         if let Some(then) = then.take() {
+            larp_gpu::overlay::recording::finish_on_exit();
             then();
         }
         end();
@@ -342,6 +343,7 @@ pub(crate) fn end_title(why: &'static str, then: Box<dyn FnOnce() + Send>) {
             larp_tracy::thread_name("larp: title suspend routines");
             super::placement::title_thread();
             constrain_then_suspend(&CONSTRAINED, &ROUTINES);
+            larp_gpu::shutdown_xess_presenter();
             suspend_finish("suspended");
         })
     {

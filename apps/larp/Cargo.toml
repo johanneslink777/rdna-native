@@ -1,7 +1,7 @@
 [package]
 name = "rdna-native"
 description = "RDNA Native graphics translation and compatibility runtime"
-version = "0.1.0-alpha"
+version = "0.1.1-alpha"
 repository = "https://github.com/johanneslink777/rdna-native"
 edition.workspace = true
 rust-version.workspace = true

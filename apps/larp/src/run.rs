@@ -181,13 +181,18 @@ pub fn run(
             let label = match mode {
                 Mode::Dynamic(_) => "auto (live)",
                 Mode::Fixed(Style::PlayStation) => "PlayStation symbols",
-                Mode::Fixed(Style::KeyCaps) => "Keyboard key caps",
+                Mode::Fixed(Style::KeyCaps | Style::Driver) => "Keyboard key caps",
                 Mode::Fixed(Style::Xbox) => "Xbox",
             };
 
             if matches!(mode, Mode::Dynamic(_) | Mode::Fixed(Style::KeyCaps))
                 && larp_hle::modules::gameinput::mouse::mnk_enabled()
             {
+                if matches!(mode, Mode::Dynamic(_))
+                    && let Some(keys) = larp_hle::modules::gameinput::mouse::driver_keys()
+                {
+                    larp_game::prompts::use_driver_keys(keys);
+                }
                 larp_game::prompts::use_bound_keys(
                     larp_hle::modules::gameinput::mouse::bound_keys(),
                 );
@@ -408,29 +413,19 @@ fn dlss(hash: &str, image: &larp_loader::LoadedImage) -> Result<()> {
         guard_shipping_fsr4_non_1080p(hash, image);
         return Ok(());
     }
-    // Each upscaler readied by itself: one missing leaves the other.
-    let mut ready = false;
-    let (amd, ditto) = (larp_hle::ffx::Library::Amd, larp_hle::ffx::Library::Ditto);
-    for (upscaler, name, prepared) in [
-        (dlss::DLSS, "DLSS", dlss::prepare()),
-        (dlss::FSR, "FSR", larp_hle::fsr::prepare(amd)),
-        (dlss::DITTO, "DittoSR", larp_hle::fsr::prepare(ditto)),
-    ] {
-        match prepared {
-            Ok(line) => {
-                larp_core::logging::out_line(&format!("dlss           {name}: {line}"));
-                ready = true;
+    // The AMD path is the sole external upscaler. XeSS FG initializes
+    // independently when the presenter is created.
+    match larp_hle::fsr::prepare(larp_hle::ffx::Library::Amd) {
+        Ok(line) => larp_core::logging::out_line(&format!("dlss           FSR: {line}")),
+        Err(why) => {
+            dlss::missing(dlss::FSR, &why);
+            if std::env::var("LARP_UPSCALER").is_ok_and(|v| v.eq_ignore_ascii_case("fsr")) {
+                anyhow::bail!("FSR not there: {why}");
             }
-            Err(why) => {
-                larp_core::logging::out_line(&format!("dlss           {name} not there: {why}"));
-                dlss::missing(upscaler, &why);
-            }
+            not_used(&why);
+            guard_shipping_fsr4_non_1080p(hash, image);
+            return Ok(());
         }
-    }
-    if !ready {
-        not_used("neither DLSS, FSR nor DittoSR is there");
-        guard_shipping_fsr4_non_1080p(hash, image);
-        return Ok(());
     }
     // The imports first: only the FidelityFX path calls them, and it is not
     // taken until the pick is detoured. The console's FidelityFX code is
@@ -712,7 +707,7 @@ fn auto_prompt_style() -> Option<larp_game::prompts::Style> {
             ControlsMode::Auto => "auto",
         },
         style = match style {
-            Some(larp_game::prompts::Style::KeyCaps) => "key caps",
+            Some(larp_game::prompts::Style::KeyCaps | larp_game::prompts::Style::Driver) => "key caps",
             Some(larp_game::prompts::Style::PlayStation) => "PlayStation",
             Some(larp_game::prompts::Style::Xbox) | None => "Xbox",
         },

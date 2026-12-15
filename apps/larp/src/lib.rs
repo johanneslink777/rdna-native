@@ -655,6 +655,25 @@ mod tests {
     }
 
     #[test]
+    fn embedded_vbuffer_variants_keep_reference_and_views() {
+        let files = embedded_shaders::EMBEDDED_SHADER_REPLACE;
+        let mut count = 0;
+        for &(name, variant) in files {
+            let Some(stem) = name.strip_suffix(".vbuffer.dxil") else {
+                continue;
+            };
+            let reference = format!("{stem}.dxil");
+            let views = format!("{stem}.views");
+            let (_, base) = files.iter().find(|(name, _)| *name == reference).unwrap();
+            assert!(files.iter().any(|(name, _)| *name == views));
+            assert!(variant.starts_with(b"DXBC"));
+            assert_ne!(variant, *base);
+            count += 1;
+        }
+        assert_eq!(count, 6);
+    }
+
+    #[test]
     fn run_auto_stream_budget_uses_continuous_formula_without_double_probing_play() {
         // Non-execute and Play paths never probe DXGI here.
         assert_eq!(

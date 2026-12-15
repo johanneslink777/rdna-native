@@ -33,7 +33,7 @@ struct RawShapeTag {
     body: Vec<u8>,
 }
 
-type DiffShapeMap = HashMap<u16, [Option<RawShapeTag>; 3]>;
+type DiffShapeMap = HashMap<u16, [Option<RawShapeTag>; 4]>;
 type DtorFn = unsafe extern "system" fn(*mut c_void, i32) -> *mut c_void;
 type PtrVoidFn = unsafe extern "system" fn(*mut c_void);
 type PtrPtrFn = unsafe extern "system" fn(*mut c_void, *mut c_void) -> *mut c_void;
@@ -61,7 +61,7 @@ impl LiveTitle {
 
 struct TrackedIcon {
     provider: usize,
-    shapes: [usize; 3],
+    shapes: [usize; 4],
     applied: Style,
 }
 
@@ -111,6 +111,7 @@ pub(super) fn index_shapes(
     original: &[u8],
     key_caps: Option<&[u8]>,
     playstation: Option<&[u8]>,
+    driver: Option<&[u8]>,
 ) {
     let (Some(_), Some(xb_map)) = (LIVE.get(), shape_tags(original)) else {
         return;
@@ -119,6 +120,7 @@ pub(super) fn index_shapes(
         key_caps.and_then(shape_tags),
         playstation.and_then(shape_tags),
     );
+    let driver_map = driver.and_then(shape_tags);
     let diff: DiffShapeMap = xb_map
         .into_iter()
         .filter_map(|(id, xb)| {
@@ -126,8 +128,10 @@ pub(super) fn index_shapes(
                 kc_map.as_ref().and_then(|m| m.get(&id).cloned()),
                 ps_map.as_ref().and_then(|m| m.get(&id).cloned()),
             );
-            (kc.as_ref().is_some_and(|t| t != &xb) || ps.as_ref().is_some_and(|t| t != &xb))
-                .then_some((id, [Some(xb), kc, ps]))
+            let drive = driver_map.as_ref().and_then(|m| m.get(&id).cloned());
+            (kc.as_ref().is_some_and(|t| t != &xb) || ps.as_ref().is_some_and(|t| t != &xb)
+                || drive.as_ref().is_some_and(|t| t != &xb))
+                .then_some((id, [Some(xb), kc, ps, drive]))
         })
         .collect();
     if diff.is_empty() {
@@ -143,7 +147,7 @@ pub(super) fn index_shapes(
     APPLIED_STYLE.store(u8::MAX, Ordering::Release);
 }
 
-fn match_shape(id: u16, remaining: usize, peek: &[u8]) -> Option<(Style, [Option<RawShapeTag>; 3])> {
+fn match_shape(id: u16, remaining: usize, peek: &[u8]) -> Option<(Style, [Option<RawShapeTag>; 4])> {
     for map in INDEXED.lock().unwrap_or_else(PoisonError::into_inner).iter().rev() {
         let Some(variants) = map.get(&id) else {
             continue;
@@ -360,7 +364,7 @@ extern "system" fn define_shape_loader_hook(load_process: *mut c_void, tag_info:
             return 0;
         }
 
-        let mut cs_ptrs = [0usize; 3];
+        let mut cs_ptrs = [0usize; 4];
         cs_ptrs[loaded_style as usize] = loaded_cs as usize;
         let (log, parse_ctrl) = (
             *(load_process.byte_add(88) as *const *mut c_void),

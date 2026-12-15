@@ -11,7 +11,7 @@
 #![allow(clippy::not_unsafe_ptr_arg_deref)]
 
 use std::sync::Mutex;
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicU32, AtomicU64, Ordering};
 use std::time::{Duration, Instant};
 
 use crate::object::{HRESULT, S_FALSE, S_OK, This};
@@ -67,6 +67,22 @@ struct Clock {
     first: u64,
 }
 
+// Use the highest supported title value to keep its game-clock divisor
+// nonzero. This sentinel does not schedule a blocking frame deadline.
+pub const UNLIMITED: u32 = 1000;
+static LIMIT: AtomicU32 = AtomicU32::new(UNLIMITED);
+
+pub fn set_limit(fps: u32) {
+    let fps = if fps == 0 { UNLIMITED } else { fps.min(UNLIMITED) };
+    if LIMIT.swap(fps, Ordering::AcqRel) != fps {
+        reset_clock(fps);
+    }
+}
+
+fn period(fps: u32) -> Duration {
+    Duration::from_nanos(1_000_000_000 / u64::from(fps))
+}
+
 static CLOCK: Mutex<Option<Clock>> = Mutex::new(None);
 static FRAME: AtomicU64 = AtomicU64::new(0);
 /// Current active frame-pacing interval in microseconds (0 before any interval
@@ -87,11 +103,14 @@ pub(crate) extern "system" fn set_interval(
     _period: u32,
     _flags: u32,
 ) -> HRESULT {
-    let interval = match length {
-        0 => SIXTIETH,
-        us => Duration::from_micros(u64::from(us)),
-    };
-    tracing::info!(?interval, "frame interval: asked by the title");
+    let fps = LIMIT.load(Ordering::Acquire);
+    tracing::info!(title_us = length, cap = if fps == UNLIMITED {0} else {fps}, "frame interval: effective render limit (0 uncapped)");
+    reset_clock(fps);
+    S_OK
+}
+
+fn reset_clock(fps: u32) {
+    let interval = period(fps);
     // A new interval starts from now, after the last tick handed out.
     let first = LAST
         .iter()
@@ -99,14 +118,15 @@ pub(crate) extern "system" fn set_interval(
         .max()
         .unwrap_or(0);
     let mut guard = clock();
-    INTERVAL_US.store(interval.as_micros().max(1) as u64, Ordering::Relaxed);
+    INTERVAL_US.store(if fps == UNLIMITED {0} else {interval.as_micros() as u64}, Ordering::Relaxed);
     *guard = Some(Clock {
         start: Instant::now(),
         interval,
         first,
     });
-    S_OK
 }
+
+fn unpaced(fps: u32, timeout_ms: u32) -> bool { fps == UNLIMITED && timeout_ms != 0 }
 
 fn interval_us_to_fps(us: u64) -> Option<f32> {
     (us > 0).then(|| 1_000_000.0 / us as f32)
@@ -149,13 +169,18 @@ fn last(kind: u32) -> &'static AtomicU64 {
 /// The next tick after now and after the last one a wait for `kind` ended
 /// on (an event happens once per tick: a wait woken a little early must not
 /// let the next one end on the same tick), and how long until it.
-fn next_tick(kind: u32) -> (u64, Duration) {
+fn next_tick(kind: u32, timeout_ms: u32) -> (u64, Duration) {
+    // Preserve zero-timeout polling and its token-on-timeout semantics.
+    let fps = LIMIT.load(Ordering::Acquire);
+    if unpaced(fps, timeout_ms) {
+        return (last(kind).load(Ordering::Relaxed) + 1, Duration::ZERO);
+    }
     let mut clock = clock();
     let c = clock.get_or_insert_with(|| {
-        INTERVAL_US.store(SIXTIETH.as_micros() as u64, Ordering::Relaxed);
+        let interval = period(fps);
         Clock {
             start: Instant::now(),
-            interval: SIXTIETH,
+            interval,
             first: 0,
         }
     });
@@ -185,7 +210,7 @@ pub(crate) extern "system" fn wait(
     larp_tracy::title_thread_name("title: waits for frame events");
     let _zones = crate::submitzones::enter(crate::submitzones::Place::FrameWait);
     let origin = kind == ORIGIN;
-    let (mut tick, mut wait) = next_tick(kind);
+    let (mut tick, mut wait) = next_tick(kind, timeout_ms);
     let limit = Duration::from_millis(u64::from(timeout_ms));
     // A poll: its time is up before the clock's next tick can come.
     let _timed = crate::framewaits::call(if limit < clock_interval() {
@@ -292,6 +317,16 @@ mod tests {
         assert!(t0.elapsed() < Duration::from_millis(5));
 
         sleep_then_spin(Duration::MAX);
+    }
+
+    #[test]
+    fn render_limit_and_polling_are_independent() {
+        assert!(unpaced(UNLIMITED, u32::MAX));
+        assert!(!unpaced(UNLIMITED, 0));
+        for fps in [30, 40, 60, 90, 120, 144, 165, 240, 73] {
+            assert!(!unpaced(fps, 100));
+            assert_eq!((1. / period(fps).as_secs_f64()).round() as u32, fps);
+        }
     }
 
     #[test]

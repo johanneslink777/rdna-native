@@ -22,6 +22,17 @@
 
 Set these in `Larp\bin\launch.ps1` (or in your shell before running `larp.exe run`):
 
+### RDNA Native graphics
+
+The launcher supplies these per process and verifies the selected libraries before starting.
+
+| Variable | Meaning |
+| --- | --- |
+| LARP_UPSCALER | fsr uses FidelityFX. off hands scaling to the title. |
+| LARP_FRAME_RATE | Rendered FPS. The launcher passes 1000 for uncapped to keep the title clock divisor positive and remove the runtime frame wait. The title still has a 1 ms minimum game-clock step. |
+| LARP_XESS_PATH | Folder with Intel SDK 3.0.2 libxess_fg.dll and libxell.dll. |
+| LARP_XESS_FG | Intel proxy multiplier. The RX 6900 XT supports 2×. The launcher sets this through the FG command-line arguments and disables the internal generator for this path. |
+
 ### Input, Mouse & DualSense
 | Variable | Values | Default | Description |
 |---|---|---|---|
@@ -32,7 +43,7 @@ Set these in `Larp\bin\launch.ps1` (or in your shell before running `larp.exe ru
 | `LARP_WHEEL_SCROLL_INVERT` | `0`, `1` | `0` | Inverts scroll-wheel weapon/radio cycling direction. |
 | `LARP_VEHICLE_AUTO_CENTER` | `auto`, `0`, `1` | `auto` | Vehicle camera auto-center mode (`auto` re-centers after 1.5 s of idle mouse/stick, `0` keeps the camera where you left it, `1` always centers; cycles live with `F8` and in `F10 -> Controls`, `controls.ini`). |
 | `LARP_KEYBOARD_DRIVING` | `0`, `1` | `0` | Set `1` for keyboard driving: at the wheel W / S are gas / brake, Shift / Ctrl lean, Space is handbrake, right / left mouse buttons are LB / RB (toggle live with `F5`, or remap `Mouse1`/`Mouse2` in `controls.ini`). |
-| `LARP_PROMPTS` | `auto`, `playstation`, `keys`, `xbox` | `auto` | In-game button icon style, chosen once at start. `auto` = key caps with `LARP_CONTROLS=mnk` or when no controller is connected, PlayStation symbols if a DualSense/DS4 is connected, otherwise Xbox; `keys` = PC keyboard key caps. |
+| `LARP_PROMPTS` | `auto`, `playstation`, `keys`, `xbox` | `auto` | In-game button icon style. Automatic mode follows device activity and the supported driver seat. `auto` = key caps with `LARP_CONTROLS=mnk` or when no controller is connected, PlayStation symbols if a DualSense/DS4 is connected, otherwise Xbox; `keys` = PC keyboard key caps. |
 | `LARP_DUALSENSE` | `0`, `1` | `1` | Enables the native PlayStation HID reader (DualSense / DualSense Edge / DualShock 4) over SDL when a Sony pad is connected (`0` falls back to SDL). |
 | `LARP_DS_TRIGGERS` | `0`/`off`, `1`/`on`, `2`, `3` | auto (active while a PS pad is connected, including late-connected pads) | `1` forces the title's native PS5 adaptive triggers (`ps5_trigger`), dynamic light bar, R2 vehicle throttle notch, and PS5 rumble curve (supported console build); `0` disables all hooks; `2` fixed strong test; `3` PS5 preset demo. Triggers are automatically released (`0x05`) and motors stopped on disconnect and exit. |
 | `LARP_DS_TRIGGER_STRENGTH` | `strong`, `medium`, `weak`, `off` | `strong` | Live adaptive-trigger force intensity scaling, matching the console trigger effect intensity setting. Also adjustable live in `F10 → Controls`. |
@@ -144,6 +155,8 @@ Set these in `Larp\bin\launch.ps1` (or in your shell before running `larp.exe ru
 | `LARP_OPT_LIST_REUSE` | `1`/`on` to enable (takes effect on restart) | off | Experimental path skipping redundant `HostList::clear()` in `HostList::reset()` on already-released lists, guarding empty `own_back()`, and batching `SPARE_STATES`/`IDLE` locks in `list::recycle()`. |
 | `LARP_OPT_RELEASE_HELD` | `1`/`on` to enable (takes effect on restart) | off | Experimental path skipping contention on `RELEASING` during speculative `queue::release_held` calls (`try_lock` + `RECHECK` handoff), and dropping completed release-only COM uploads/shadows on a bounded low-priority `larp-reaper` thread. |
 | `LARP_OPT_SKIP_UNTOUCHED_LISTS` | `0`/`off`/`false` to disable | on | Skips submitting untouched empty title-owned command lists (no deferred work, named textures, buffer/global barriers, or occlusion queries) to `ExecuteCommandLists`. Set to `0` to restore submitting empty lists. |
+| `RDNA_VBUFFER_NO_COUNTERS` | `0`, `1` | `0` | Selects the six visibility-buffer variants without position and facing telemetry in a release build. Uses the same ray queries, buffer outputs and host bindings as the reference. |
+| `RDNA_NATIVE_INTEGER_LOWERING` | `0`, `1` | `0` | Emits DXIL bitfield instructions and shares aligned static descriptor-table bases. The translator keys its persistent cache on this switch. |
 | `LARP_BVH_FENCES` | `0`, `1` | `1` on AMD, `0` on NVIDIA | Shader translation: emits a UAV memory fence (`dx.op.barrier(2)`) before atomics in spilled BVH builders. Cached in shader key. |
 | `LARP_COHERENT_VIEWS` | `0`, `1` | `1` on AMD, `0` on NVIDIA/Intel | Shader translation: marks UAVs globally coherent and adds no-op stores on read-only typed heap UAV loads in barrier-exchanging compute shaders, preventing AMD RDNA WGP dual-CU stale cache reads (open/tearing character mouths / face geometry). Cached in shader key. |
 | `LARP_HEAP_FIRST_LANE` | `0`, `1`/`pixel`, `all` | `pixel` on AMD (`RX 6000` / `RX 7000` / `RX 9000`), `0` elsewhere | Shader translation: reads non-constant uniform heap indices once per wave (`WaveReadLaneFirst`) before `createHandleFromHeap` (pixel programs on AMD by default to prevent `device_removed` while keeping compute shaders safe). Cached in shader key. |
@@ -197,4 +210,6 @@ Set these in `Larp\bin\launch.ps1` (or in your shell before running `larp.exe ru
 | --- | --- |
 | `RDNA_CACHE_DIR` | Overrides the alpha cache directory. Takes precedence over `LARP_CACHE_DIR`. |
 | `RDNA_DATA_DIR` | Overrides the persistent data directory. Takes precedence over `LARP_DATA_DIR`. |
-| `RDNA_SHARED_FLIGHT_HAZARDS` | Enabled by default. Set to `0` for the copying fallback when benchmarking. |
+| `RDNA_SHARED_FLIGHT_HAZARDS` | Off in the consolidated reference. Set to `1` to compare shared snapshots. |
+
+On AVX2 hosts, the runtime uses streaming loads for aligned rows read from immutable unsent mip uploads. Set LARP_WC_MIP_READS=0 to force scalar row copies for a matched test. The switch leaves shaders, pipeline blob keys and texture contents unchanged.

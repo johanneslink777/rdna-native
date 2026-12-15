@@ -158,7 +158,13 @@ fn asked_for() -> u64 {
 /// number) for the default. From any thread, taken at the title's frame
 /// reset (module comment).
 pub fn ask_upscaler(which: Option<u32>) {
-    let which = which.filter(|w| matches!(*w, OWN | DLSS | FSR | DITTO)).unwrap_or(DEFAULT);
+    // Historical CLI names and numeric profiles can request another
+    // backend. This runtime offers FidelityFX or title rendering only.
+    let which = match which {
+        Some(OWN) => OWN,
+        Some(DLSS | FSR | DITTO) => FSR,
+        _ => DEFAULT,
+    };
     ASKED_UPSCALER.store(which, Relaxed);
 }
 

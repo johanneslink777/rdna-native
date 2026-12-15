@@ -187,6 +187,21 @@ pub(super) fn lower_shader(parts: &Parts) -> Result<Shader, ShaderError> {
 const TWO_PI: f32 = std::f32::consts::TAU;
 /// `s_sendmsg` id of a mesh or NGG stage's output allocation request.
 const GS_ALLOC_REQ: u16 = 9;
+const TABLE_BYTE_MASK: u32 = (u32::MAX >> 5) << 2;
+
+fn native_integer_lowering() -> bool {
+    #[cfg(test)]
+    if let Some(enabled) = TEST_NATIVE_INTEGER_LOWERING.get() {
+        return enabled;
+    }
+    static ENABLED: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ENABLED.get_or_init(|| std::env::var_os("RDNA_NATIVE_INTEGER_LOWERING").is_some_and(|v| v == "1"))
+}
+
+#[cfg(test)]
+thread_local! {
+    static TEST_NATIVE_INTEGER_LOWERING: std::cell::Cell<Option<bool>> = const { std::cell::Cell::new(None) };
+}
 
 /// The f16 bits of inline float constant `c` (240..=248: 0.5, -0.5, 1.0,
 /// -1.0, 2.0, -2.0, 4.0, -4.0, 1/(2 pi)).
@@ -567,6 +582,7 @@ struct Lower<'a> {
     params: &'a HashMap<Value, (usize, u32)>,
     user_data: Option<V>,
     user_reads: BTreeMap<u32, UserData>,
+    table_byte_bases: HashMap<usize, V>,
     /// Table places the code moves halves through
     /// ([`super::HostShader::half_views`]), as lowered so far, and the
     /// accesses lowered so.
@@ -3434,6 +3450,7 @@ impl<'a> Lower<'a> {
             params: &fixed.params,
             user_data: None,
             user_reads: BTreeMap::new(),
+            table_byte_bases: HashMap::new(),
             half_views: Default::default(),
             half_accesses: 0,
             constant_reads: BTreeMap::new(),
@@ -5951,6 +5968,9 @@ impl<'a> Lower<'a> {
     /// field that runs past bit 31 extends from bit 31, as the hardware
     /// does: the shift is arithmetic then.
     fn bfe(&mut self, a: V, off: V, width: V, signed: bool) -> V {
+        if native_integer_lowering() {
+            return self.native_bfe(a, off, width, signed);
+        }
         let c = self.cur;
         let (k31, k32, zero, one, ones) = (
             self.s.m.i32(31),
@@ -5979,6 +5999,30 @@ impl<'a> Lower<'a> {
         let is0 = self.s.m.cmp(c, pred::EQ, w, zero);
         let keep = self.s.m.bin(c, Bin::Or, full, is0);
         self.s.m.select(c, keep, r, t)
+    }
+
+    /// DXIL Ubfe/Ibfe use the low five bits, as the vector console ops do.
+    /// Scalar widths of 32 and above take all remaining bits instead.
+    /// Based on LarpCity #5516 and MiniXS's Wave 4A lowering.
+    fn native_bfe(&mut self, a: V, off: V, width: V, signed: bool) -> V {
+        let c = self.cur;
+        let shift = |this: &mut Self| {
+            let mask = this.s.m.i32(31);
+            let off = this.s.m.bin(c, Bin::And, off, mask);
+            this.s.m.bin(c, if signed { Bin::AShr } else { Bin::LShr }, a, off)
+        };
+        if self.s.m.int_value(width).is_some_and(|width| width as u32 >= 32) {
+            return shift(self);
+        }
+        let opcode = if signed { 51 } else { 52 };
+        let field = self.s.op(c, "tertiary.i32", Attr::ReadNone, self.s.t.i32, opcode, &[width, off, a]);
+        if self.s.m.u32_max_bound(width, 4).is_some_and(|width| width < 32) {
+            return field;
+        }
+        let all_bits = self.s.m.i32(32);
+        let full = self.s.m.cmp(c, pred::IUGE, width, all_bits);
+        let wide = shift(self);
+        self.s.m.select(c, full, wide, field)
     }
 
     /// Whether an f32 value is NaN, tested in integer arithmetic so host
@@ -9008,10 +9052,16 @@ impl<'a> Lower<'a> {
             "s_bfe_u32" | "s_bfe_i32" => {
                 // src1: offset in bits 0-4, width in bits 16-22.
                 let (a, b) = (src32(self, 0)?, src32(self, 1)?);
-                let (k16, k127) = (self.s.m.i32(16), self.s.m.i32(0x7F));
-                let w = self.s.m.bin(c, Bin::LShr, b, k16);
-                let w = self.s.m.bin(c, Bin::And, w, k127);
-                (self.bfe(a, b, w, name == "s_bfe_i32"), None)
+                let width = if native_integer_lowering()
+                    && let Some(control) = self.s.m.int_value(b)
+                {
+                    self.s.m.i32(((control as u32) >> 16) & 0x7f)
+                } else {
+                    let (k16, k127) = (self.s.m.i32(16), self.s.m.i32(0x7f));
+                    let w = self.s.m.bin(c, Bin::LShr, b, k16);
+                    self.s.m.bin(c, Bin::And, w, k127)
+                };
+                (self.bfe(a, b, width, name == "s_bfe_i32"), None)
             }
             "s_and_b32" | "s_or_b32" | "s_xor_b32" | "s_andn2_b32" | "s_orn2_b32"
             | "s_nand_b32" | "s_nor_b32" | "s_xnor_b32" => {
@@ -10990,6 +11040,21 @@ impl<'a> Lower<'a> {
             Some(root @ (RootType::Table | RootType::ResourceHeap | RootType::SamplerHeap)) => root,
             _ => return Err("a descriptor outside the heaps"),
         };
+        if native_integer_lowering() && root == RootType::Table && !sampler && a.dynamic.is_none() {
+            let offset = a.offset.wrapping_add(4 * u32::from(first));
+            if offset & 31 == 0 {
+                let base = self.table_byte_base(a.param);
+                let byte = if offset == 0 {
+                    base
+                } else {
+                    let delta = self.s.m.i32(offset >> 3);
+                    let mask = self.s.m.i32(TABLE_BYTE_MASK);
+                    let sum = self.s.m.bin(self.cur, Bin::Add, base, delta);
+                    self.s.m.bin(self.cur, Bin::And, sum, mask)
+                };
+                return Ok(self.load_table_slot(byte));
+            }
+        }
         let li: &Inst = &self.x.p.blocks[load.0].insts[load.1];
         let Fields::Smem {
             base,
@@ -11018,6 +11083,36 @@ impl<'a> Lower<'a> {
         Ok(self.heap_slot(root, addr, sampler))
     }
 
+    /// Share the pre-shifted root-table base across the shader. Aligned
+    /// static displacements cannot carry across the dropped five low bits.
+    /// The sum keeps the original 32-bit console address wraparound.
+    /// Based on LarpCity #2805 and MiniXS's Wave 4A lowering.
+    fn table_byte_base(&mut self, param: usize) -> V {
+        if let Some(&base) = self.table_byte_bases.get(&param) {
+            return base;
+        }
+        let Val::I32(user) = self.user(param, 0) else {
+            unreachable!("table roots have an integer user-data base");
+        };
+        let entry = self.s.entry;
+        let five = self.s.m.i32(5);
+        let two = self.s.m.i32(2);
+        let slot = self.s.m.bin(entry, Bin::LShr, user, five);
+        let base = self.s.m.bin(entry, Bin::Shl, slot, two);
+        self.table_byte_bases.insert(param, base);
+        base
+    }
+
+    fn load_table_slot(&mut self, byte: V) -> V {
+        let h = self.s.root_srv_handle(super::shader::SLOT_TABLES);
+        let iu = self.s.m.undef(self.s.t.i32);
+        let mask = self.s.m.i8(1);
+        let align = self.s.m.i32(4);
+        let r = self.s.op(self.cur, "rawBufferLoad.f32", Attr::ReadOnly, self.s.t.res_ret, 139, &[h, byte, iu, mask, align]);
+        let f = self.s.m.extract(self.cur, r, 0);
+        self.as_int(f)
+    }
+
     /// The heap index of the descriptor at byte `addr` of what a root
     /// parameter of type `root` points at, in the current block: `addr`
     /// over the descriptor size. A view table's descriptor is the slot in
@@ -11037,20 +11132,7 @@ impl<'a> Lower<'a> {
             RootType::Table => {
                 let two = self.s.m.i32(2);
                 let byte = self.s.m.bin(c, Bin::Shl, index, two);
-                let h = self.s.root_srv_handle(super::shader::SLOT_TABLES);
-                let iu = self.s.m.undef(i32t);
-                let mask = self.s.m.i8(1);
-                let align = self.s.m.i32(4);
-                let r = self.s.op(
-                    c,
-                    "rawBufferLoad.f32",
-                    Attr::ReadOnly,
-                    self.s.t.res_ret,
-                    139,
-                    &[h, byte, iu, mask, align],
-                );
-                let f = self.s.m.extract(c, r, 0);
-                self.as_int(f)
+                self.load_table_slot(byte)
             }
             RootType::ResourceHeap => match super::shader::view_title_limit() {
                 0 => index,
@@ -16281,7 +16363,22 @@ mod page_split_tests {
 
     const S_ENDPGM: u32 = 0xBF81_0000;
 
+    #[test]
+    fn hoisted_table_address_keeps_console_wraparound() {
+        for base in [0, 7, 31, 32, 0x10ff, u32::MAX - 31, u32::MAX] {
+            for offset in [0, 32, 1024, 1 << 29, u32::MAX & !31] {
+                let expected = (base.wrapping_add(offset) >> 5) << 2;
+                let hoisted = (((base >> 5) << 2) + (offset >> 3)) & super::TABLE_BYTE_MASK;
+                assert_eq!(hoisted, expected, "base {base:#x}, offset {offset:#x}");
+            }
+        }
+    }
+
     fn translate_smem(pre: &[u32], width_words: u8) -> (Shader, Vec<u8>) {
+        translate_smem_with_body(pre, width_words, &[])
+    }
+
+    fn translate_smem_with_body(pre: &[u32], width_words: u8, body: &[u32]) -> (Shader, Vec<u8>) {
         let mut words = vec![
             0xBE80_0380 | (5u32 << 16), // s_mov_b32 s5, 0x80
             0x3D << 26 | 0x02 << 18 | (8 << 6) | (4 >> 1), // s_load_dwordx4 s[8:11], s[4:5], 0
@@ -16290,6 +16387,7 @@ mod page_split_tests {
         words.extend_from_slice(pre);
         // s_load_dwordxN s[16:...], s[0:1], 0
         words.extend([0xF400_0000 | (width_words.ilog2() << 18) | (16 << 6), 125 << 25]);
+        words.extend_from_slice(body);
         // v_mov_b32 v0, s16
         words.push(0x7E00_0000 | (0x01 << 9) | 16);
         // buffer_store_dword v0, off, s[8:11], 0
@@ -16352,6 +16450,23 @@ mod page_split_tests {
         let shader = lower_shader(&parts).expect("lower_shader");
         let lowered = lower(&parts).expect("lower");
         (shader, lowered.dxil)
+    }
+
+    #[test]
+    fn native_bitfield_emits_dxil_only_for_a_partial_scalar_field() {
+        // s_bfe_i32 s16, s16, literal
+        let bfe = 0x8000_0000 | (0x28 << 23) | (16 << 16) | (255 << 8) | 16;
+        super::TEST_NATIVE_INTEGER_LOWERING.set(Some(false));
+        let (reference, _) = translate_smem_with_body(&[], 1, &[bfe, (8 << 16) | 3]);
+        super::TEST_NATIVE_INTEGER_LOWERING.set(Some(true));
+        let (narrow, bytecode) = translate_smem_with_body(&[], 1, &[bfe, (8 << 16) | 3]);
+        let (wide, _) = translate_smem_with_body(&[], 1, &[bfe, (32 << 16) | 31]);
+        super::TEST_NATIVE_INTEGER_LOWERING.set(None);
+        assert_eq!(reference.m.call_count("dx.op.tertiary.i32"), 0);
+        assert_eq!(narrow.m.call_count("dx.op.tertiary.i32"), 1);
+        assert_eq!(wide.m.call_count("dx.op.tertiary.i32"), 0);
+        assert!(bytecode.starts_with(b"DXBC"));
+        narrow.m.verify_ssa().unwrap();
     }
 
     #[test]

@@ -553,6 +553,9 @@ fn menu_poll_state(pads: &[Option<PadState>; PADS], keys: &[KeyState]) -> (u32, 
         (Y, menu::RESET_ALL),
     ];
     let mut held = menu_keys_held(keys);
+    if mouse::camera_held(keys) {
+        held |= menu::FIRST_PERSON;
+    }
     for pad in pads.iter().flatten() {
         // Controller toggle for the F1 / F10 settings menu (Issue #32):
         // View + Menu (Back+Start / Create+Options) or LB + RB + View.

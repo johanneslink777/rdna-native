@@ -9,6 +9,7 @@
 
 # Build output
 /target/
+/apps/launcher/target/
 /tests/fixtures/*/target/
 
 # Local configuration (contains paths to YOUR files)
@@ -24,6 +25,16 @@
 /out/
 /logs/
 /captures/
+/saved/
+/profiles/
+[Ss]ave/
+[Ss]aves/
+[Ss]ave[Gg]ames/
+[Ww][Gg][Ss]/
+[Ss]ave-[Bb]ackups/
+*.sav
+*.save
+*.rdnasave
 *.log
 *.rgp
 

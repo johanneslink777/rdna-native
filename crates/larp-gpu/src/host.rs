@@ -2958,11 +2958,10 @@ fn create() -> windows::core::Result<Host> {
         // drivers do not offer on RDNA 2. vkd3d-proton offers them on RDNA 2 too, so under
         // Proton only the id tells (an RX 6600 logged `rdna2=false`, leaving
         // `RDNA2_NONUNIFORM` off).
-        let rdna2 = is_amd
-            && !rdna4
-            && (card.is_some_and(|(vendor, id)| is_amd_rdna2_adapter(vendor, id))
-                || !crate::byteviews::offered(&device));
+        let rdna2_pci = card.is_some_and(|(vendor, id)| is_amd_rdna2_adapter(vendor, id));
+        let rdna2 = is_amd && !rdna4 && (rdna2_pci || !crate::byteviews::offered(&device));
         larp_shader::emit::set_host_rdna2(rdna2);
+        flight_hazards::configure_recording_owner_index(rdna2_pci);
         if is_amd {
             tracing::info!(
                 rdna2,
@@ -13209,15 +13208,37 @@ impl HostList {
         self.deferred().copies_held.contains_key(&(std::sync::Arc::as_ptr(shadow) as usize))
     }
 
-    /// Keeps `object` alive until the list is reset.
+    /// Keeps an interface alive until the list is reset.
     pub(crate) fn keep(&self, object: &impl Interface) {
-        let mut deferred = self.deferred();
-        // Once per list: a pipeline and its root signature are named at
-        // every change of pipeline, and one hold keeps them.
-        if deferred.kept_ids.insert(object.as_raw() as usize)
-            && let Ok(object) = object.cast::<windows::core::IUnknown>()
-        {
-            deferred.kept.push(object);
+        Self::retain_interface(&mut self.deferred(), object);
+    }
+
+    fn retain_interface(deferred: &mut Deferred, object: &impl Interface) -> bool {
+        let id = object.as_raw() as usize;
+        if !deferred.kept_ids.insert(id) {
+            return false;
+        }
+        if let Ok(held) = object.cast::<windows::core::IUnknown>() {
+            deferred.kept.push(held);
+        } else {
+            deferred.kept_ids.remove(&id);
+        }
+        true
+    }
+
+    /// Retain the PSO and its root signature under the same lock. Record
+    /// the diagnostic name on first use of the PSO in this host list.
+    pub(crate) fn keep_pipeline(
+        &self, pso: &ID3D12PipelineState, root: &ID3D12RootSignature, name: &str,
+    ) {
+        let first = {
+            let mut deferred = self.deferred();
+            let first = Self::retain_interface(&mut deferred, pso);
+            Self::retain_interface(&mut deferred, root);
+            first
+        };
+        if first {
+            self.used_pipeline(name);
         }
     }
 
@@ -14391,6 +14412,33 @@ pub(crate) fn present_flags() -> DXGI_PRESENT {
     present_flags_for(TEARING.load(Ordering::Relaxed), SWAP_OVERSIZED.load(Ordering::Relaxed))
 }
 
+// Flight fences precede the proxy's own submissions. A final queue
+// signal after Present covers those too, only for resize and shutdown.
+fn drain_xess(host: &Host) {
+    if !crate::xefg::presents() { return; }
+    settle_now(WHY_SYNC);
+    crate::xefg::reset_inputs();
+    let queue = crate::queues::GRAPHICS;
+    let mut submitted = host.submitted.lock().unwrap_or_else(|e| e.into_inner());
+    let result = host.signal(&mut submitted, queue).and_then(|value| {
+        // SAFETY: the submission lock owns the fence sequence and event.
+        unsafe { host.fences[queue].SetEventOnCompletion(value, host.event)?; }
+        wait_card(host.event, "draining the XeSS FG presentation queue");
+        Ok(())
+    });
+    if let Err(e) = result { fail(format_args!("XeSS FG drain failed ({e})")); }
+}
+
+/// Called after the title's suspend routines finish, never by the timeout thread.
+pub fn shutdown_xess_presenter() {
+    if !crate::xefg::presents() { return; }
+    let Some(host) = host() else { return };
+    let mut presenter = host.presenter.lock().unwrap_or_else(|e| e.into_inner());
+    drain_xess(host);
+    drop(presenter.take());
+    crate::xefg::shutdown();
+}
+
 struct Presenter {
     swap_chain: IDXGISwapChain3,
     width: u32,
@@ -14987,119 +15035,7 @@ fn present_back_end_transitions_with_screenshot(
 }
 
 #[cfg(test)]
-mod present_back_transitions_tests {
-    use super::*;
-
-    fn post_frame_back_state(whole: bool, drawn: bool, capture: bool) -> D3D12_RESOURCE_STATES {
-        let mut state = D3D12_RESOURCE_STATE_PRESENT;
-        if whole {
-            state = D3D12_RESOURCE_STATE_COPY_DEST;
-        }
-        if drawn {
-            state = D3D12_RESOURCE_STATE_RENDER_TARGET;
-        }
-        if capture && drawn {
-            state = D3D12_RESOURCE_STATE_COPY_SOURCE;
-        }
-        state
-    }
-
-    #[test]
-    fn skips_copy_dest_bounce_when_overlay_is_hidden() {
-        for whole in [false, true] {
-            for drawn in [false, true] {
-                for capture in [false, true] {
-                    let state = post_frame_back_state(whole, drawn, capture);
-
-                    let hidden = present_back_end_transitions(state, false);
-                    assert_eq!(hidden.0, None, "whole={whole} drawn={drawn} capture={capture}");
-                    match (whole, drawn, capture) {
-                        (_, true, true) => {
-                            assert_eq!(hidden.1, Some((D3D12_RESOURCE_STATE_COPY_SOURCE, D3D12_RESOURCE_STATE_PRESENT)));
-                        }
-                        (_, true, false) => {
-                            assert_eq!(hidden.1, Some((D3D12_RESOURCE_STATE_RENDER_TARGET, D3D12_RESOURCE_STATE_PRESENT)));
-                        }
-                        (true, false, _) => {
-                            assert_eq!(hidden.1, Some((D3D12_RESOURCE_STATE_COPY_DEST, D3D12_RESOURCE_STATE_PRESENT)));
-                        }
-                        (false, false, _) => {
-                            assert_eq!(hidden.1, None);
-                        }
-                    }
-
-                    let shown = present_back_end_transitions(state, true);
-                    match (whole, drawn, capture) {
-                        (true, false, _) => assert_eq!(shown.0, None),
-                        _ => assert_eq!(shown.0, Some((state, D3D12_RESOURCE_STATE_COPY_DEST))),
-                    }
-                    assert_eq!(shown.1, Some((D3D12_RESOURCE_STATE_COPY_DEST, D3D12_RESOURCE_STATE_PRESENT)));
-                }
-            }
-        }
-    }
-
-    #[test]
-    fn screenshot_transitions_capture_after_overlay_and_return_to_present() {
-        for whole in [false, true] {
-            for drawn in [false, true] {
-                for capture in [false, true] {
-                    let state = post_frame_back_state(whole, drawn, capture);
-
-                    // Overlay hidden: move directly from post-frame state to COPY_SOURCE (if needed), then PRESENT.
-                    let (to_overlay, to_shot, to_present) =
-                        present_back_end_transitions_with_screenshot(state, false, true);
-                    assert_eq!(to_overlay, None);
-                    if state == D3D12_RESOURCE_STATE_COPY_SOURCE {
-                        assert_eq!(to_shot, None);
-                    } else {
-                        assert_eq!(to_shot, Some((state, D3D12_RESOURCE_STATE_COPY_SOURCE)));
-                    }
-                    assert_eq!(
-                        to_present,
-                        Some((D3D12_RESOURCE_STATE_COPY_SOURCE, D3D12_RESOURCE_STATE_PRESENT))
-                    );
-
-                    // Overlay shown: move to COPY_DEST, composite overlay, move COPY_DEST -> COPY_SOURCE, then PRESENT.
-                    let (to_overlay, to_shot, to_present) =
-                        present_back_end_transitions_with_screenshot(state, true, true);
-                    if state == D3D12_RESOURCE_STATE_COPY_DEST {
-                        assert_eq!(to_overlay, None);
-                    } else {
-                        assert_eq!(to_overlay, Some((state, D3D12_RESOURCE_STATE_COPY_DEST)));
-                    }
-                    assert_eq!(
-                        to_shot,
-                        Some((D3D12_RESOURCE_STATE_COPY_DEST, D3D12_RESOURCE_STATE_COPY_SOURCE))
-                    );
-                    assert_eq!(
-                        to_present,
-                        Some((D3D12_RESOURCE_STATE_COPY_SOURCE, D3D12_RESOURCE_STATE_PRESENT))
-                    );
-                }
-            }
-        }
-    }
-
-    #[test]
-    fn present_touch_orders_compute_writes_to_presented_textures() {
-        let mut present = Touch { from: 4, ..Touch::default() };
-        present.textures.insert(0x1000, TexUse { write: false, bracket: true });
-        present.textures.insert(0x2000, TexUse { write: false, bracket: true });
-
-        let mut compute_writes_shown = Touch::default();
-        compute_writes_shown.textures.insert(0x1000, TexUse { write: true, bracket: false });
-        let shared = meet(&present, &compute_writes_shown);
-        assert!(shared.order);
-        assert!(shared.textures);
-
-        let mut compute_writes_other = Touch::default();
-        compute_writes_other.textures.insert(0x3000, TexUse { write: true, bracket: false });
-        let disjoint = meet(&present, &compute_writes_other);
-        assert!(!disjoint.order);
-        assert!(!disjoint.textures);
-    }
-}
+mod present_back_transitions_tests;
 
 /// Runs the incremental staged-descriptor sweep outside `Host::submitted`
 /// behind a non-blocking re-entry guard so concurrent submitters never stall
@@ -15238,7 +15174,9 @@ impl Host {
             // Not the window shown in any more: until a swap chain is made
             // for another, the helpers that read it find none.
             SHOWN_IN.store(0, Ordering::Release);
+            drain_xess(self);
             *presenter = None;
+            if crate::xefg::presents() { crate::xefg::shutdown(); }
         }
         if presenter.is_none() {
             *presenter = match self.presenter(width, height, format) {
@@ -15255,6 +15193,7 @@ impl Host {
             settle_now(WHY_SYNC);
             crate::dlssfg::before_resize();
             crate::slfg::resizing();
+            drain_xess(self);
             // SAFETY: no back buffer is held; every submission was waited for.
             let resized = unsafe {
                 p.swap_chain
@@ -15465,11 +15404,16 @@ impl Host {
                 } else if xefg {
                     crate::xefg::before_present();
                 }
-                presented(p.swap_chain.Present(0, present_flags()));
+                let result = p.swap_chain.Present(0, present_flags());
+                if result.is_err() && self.device.GetDeviceRemovedReason().is_err() {
+                    // Capture the first failing present before further XeLL or FG calls.
+                    fail(format_args!("Present failed ({:#010x}), XeSS FG={xefg}, frame={frame}", result.0 as u32));
+                }
+                presented(result);
                 if streamline {
                     crate::slfg::after_present();
                 } else if xefg {
-                    crate::xefg::after_present();
+                    crate::xefg::after_present(result.0 == 0);
                 }
                 if flown != 0 {
                     present_ahead(flown, air, called.elapsed());
@@ -15533,6 +15477,8 @@ impl Host {
                 Flags: swap_chain_flags().0 as u32,
                 ..Default::default()
             };
+            let copy = self.new_list()?;
+            copy.close();
             // Intel's XeSS frame generation swap chain when requested (`LARP_XESS_FG=2..4`);
             // otherwise Streamline's factory proxy when requested, else our plain swap chain.
             let swap_chain = if let Some(intel) =
@@ -15596,8 +15542,6 @@ impl Host {
                 }
                 _ => {}
             }
-            let copy = self.new_list()?;
-            copy.close();
             tracing::info!(
                 width,
                 height,
@@ -15712,8 +15656,8 @@ pub(crate) fn shown_dpi() -> Option<(u32, u32)> {
 /// said once for each result, since a swap chain that shows nothing says
 /// why only there.
 pub(crate) fn presented(result: windows::core::HRESULT) {
-    crate::overlay::perf::presented();
     if result.0 == 0 {
+        crate::overlay::perf::presented();
         return;
     }
     static SAID: Mutex<Vec<i32>> = Mutex::new(Vec::new());
@@ -17042,47 +16986,7 @@ mod rdna2_detect_tests {
 }
 
 #[cfg(test)]
-mod fault_address_tests {
-    use super::*;
-
-    #[test]
-    fn a_fault_cut_to_48_bits_reads_as_the_sign_extended_address() {
-        // The B580 report in #2246: DRED lists the allocation at the full
-        // address and gives the fault without its top 16 bits.
-        assert_eq!(
-            sign_extended_fault(0xb802_1004_0000),
-            Some(0xffff_b802_1004_0000)
-        );
-        assert_eq!(
-            sign_extended_fault(0x8000_0000_0000),
-            Some(0xffff_8000_0000_0000)
-        );
-        assert_eq!(sign_extended_fault(0xffff_ffff_ffff), Some(u64::MAX));
-    }
-
-    #[test]
-    fn other_faults_are_taken_as_they_are() {
-        // Below bit 47 (NVIDIA, AMD), already sign-extended, or past
-        // 48 bits without the extension: nothing to undo.
-        for va in [
-            0x1_2345_6000,
-            0x7fff_ffff_ffff,
-            0xffff_b802_1004_0000,
-            0x1_8000_0000_0000,
-        ] {
-            assert_eq!(sign_extended_fault(va), None, "{va:#x}");
-        }
-    }
-
-    #[test]
-    fn the_extended_fault_lands_inside_the_source_it_was_cut_from() {
-        let source = (0xffff_b802_1000_0000, 0x10_0000);
-        let raw = 0xb802_1004_0000;
-        assert!(fault_in(raw, source).ends_with("below its source)"));
-        let va = sign_extended_fault(raw).unwrap_or(raw);
-        assert_eq!(fault_in(va, source), " (fault at source +0x40000)");
-    }
-}
+mod fault_address_tests;
 
 /// Deduplicates upload buffers by key and sums each unique buffer's width once.
 fn dedup_buffers_by_key<T>(
@@ -17197,31 +17101,4 @@ mod mips_retire_batch_tests {
 }
 
 #[cfg(test)]
-mod in_flight_tests {
-    use super::*;
-
-    /// A compute list as the host records one: a marker, the command, a
-    /// barrier of the newer kind.
-    #[test]
-    fn the_newer_barrier_bounds_the_commands_in_flight() {
-        const MARKER: D3D12_AUTO_BREADCRUMB_OP = D3D12_AUTO_BREADCRUMB_OP_SETMARKER;
-        const BARRIER: D3D12_AUTO_BREADCRUMB_OP = D3D12_AUTO_BREADCRUMB_OP_BARRIER;
-        let history = [
-            MARKER,
-            D3D12_AUTO_BREADCRUMB_OP_DISPATCH,
-            BARRIER,
-            MARKER,
-            D3D12_AUTO_BREADCRUMB_OP_EXECUTEINDIRECT,
-            BARRIER,
-            MARKER,
-            D3D12_AUTO_BREADCRUMB_OP_DISPATCH,
-            BARRIER,
-        ];
-        let markers = [(0, "first".to_owned()), (3, "second".to_owned()), (6, "third".to_owned())];
-        // Stopped at the barrier behind the indirect execution.
-        let text = in_flight(&history, &markers, 5);
-        assert!(text.starts_with(", commands 3..6 between its barriers:"), "{text}");
-        assert!(text.contains("command 4 (op 5): second"), "{text}");
-        assert!(!text.contains("first") && !text.contains("third"), "{text}");
-    }
-}
+mod in_flight_tests;

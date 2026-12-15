@@ -299,7 +299,7 @@ pub const SETTINGS: &[Setting] = &[
         key: "frame_rate",
         page: Page::Picture,
         label: "Frame-rate cap",
-        about: "Frames a second the title aims for: the frame interval it asks for and the least step of its game clock.",
+        about: "Default and 1000 disable frame pacing. Other values cap rendered frames per second.",
         // video.frameRateLimit: frame_settings_apply_display_q makes the
         // target interval and the game timer's least step from it at
         // every apply.
@@ -311,6 +311,8 @@ pub const SETTINGS: &[Setting] = &[
             c("90", 90.0),
             c("120", 120.0),
             c("144", 144.0),
+            c("165", 165.0),
+            c("240", 240.0),
             c("1000", 1000.0),
         ],
         when: When::Now,
@@ -320,9 +322,9 @@ pub const SETTINGS: &[Setting] = &[
         key: "upscaler",
         page: Page::Picture,
         label: "Upscaler",
-        about: "What upscales the picture: NVIDIA DLSS, AMD FSR (FSR 4 on the AMD cards that have it, else FSR 3.1) or DittoSR (its folder dittosr beside larp.exe, or LARP_DITTOSR_PATH), in place of the title's own, which renders at two thirds of the output size (off).",
+        about: "AMD FidelityFX Super Resolution or the title's own rendering path (off).",
         target: Target::Upscaler,
-        choices: &[c("off", 0.0), c("dlss", 1.0), c("fsr", 2.0), c("dittosr", 3.0)],
+        choices: &[c("off", 0.0), c("fsr", 2.0)],
         when: When::Reset,
         env: Some("LARP_UPSCALER"),
     },

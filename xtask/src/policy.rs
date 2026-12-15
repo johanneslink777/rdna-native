@@ -35,7 +35,10 @@ const ALLOWED_NAMES: &[&str] = &[
 ];
 
 /// Paths explicitly exempted, with a reason. Keep this empty if at all possible.
-const EXCEPTIONS: &[(&str, &str)] = &[(
+const EXCEPTIONS: &[(&str, &str)] = &[
+    ("apps/launcher/assets/inter/Inter-Regular.ttf", "Inter 4.1 desktop font, bundled under SIL OFL 1.1"),
+    ("apps/launcher/assets/inter/Inter-SemiBold.ttf", "Inter 4.1 desktop font, bundled under SIL OFL 1.1"),
+    (
     "crates/larp-formats/src/bcpack-tables.bin",
     "the BCPack format's constant tables: nothing decodes without them and they cannot be derived (owner's decision, 2026-11-23; docs/asset-policy.md)",
 )];

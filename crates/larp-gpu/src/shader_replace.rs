@@ -71,7 +71,7 @@ pub fn stage_name(stage: HwStage) -> Option<&'static str> {
 }
 
 /// A resource bound by register, as `PSV0` lists it.
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 struct Binding {
     /// PSV resource type: 1 sampler, 2 CBV, 3 to 5 SRV (typed, raw,
     /// structured), 6 to 9 UAV (the same, and structured with a counter).
@@ -204,6 +204,9 @@ pub(crate) fn identity() -> [u8; 32] {
         u8::from(switched_off()),
         u8::from(skip_nvidia_shadow_oom_now(false)),
     ]);
+    if vbuffer_without_counters() {
+        hash.update(b"vbuffer-without-counters");
+    }
     match FOLDER.get() {
         None => {
             hash.update(b"unopened");
@@ -220,6 +223,13 @@ pub(crate) fn identity() -> [u8; 32] {
     }
     *hash.finalize().as_bytes()
 }
+
+fn vbuffer_without_counters() -> bool {
+    !cfg!(feature = "diagnostics")
+        && std::env::var_os("RDNA_VBUFFER_NO_COUNTERS").is_some_and(|value| value == "1")
+}
+
+const VBUFFER_SUFFIX: &str = ".vbuffer.dxil";
 
 /// The replacement source's tag (`env-dir` or `disk-dir`), its path, and its
 /// files by name and bytes in sorted order; a file that does not read counts
@@ -425,8 +435,10 @@ fn assemble(source: &str, entries: Vec<SourceEntry>) -> Result<HashMap<(Replacem
         entries.into_iter().partition(|e| e.file_name().ends_with(".views"));
     let (interfaces, entries): (Vec<SourceEntry>, Vec<SourceEntry>) =
         entries.into_iter().partition(|e| e.file_name().ends_with(".interface"));
+    let (vbuffer, entries): (Vec<_>, Vec<_>) =
+        entries.into_iter().partition(|e| e.file_name().ends_with(VBUFFER_SUFFIX));
     for entry in entries {
-        match load_entry(&entry) {
+        match load_entry(&entry, ".dxil") {
             Ok((key, file)) => {
                 files.insert(key, file);
             }
@@ -488,6 +500,21 @@ fn assemble(source: &str, entries: Vec<SourceEntry>) -> Result<HashMap<(Replacem
             tracing::warn!(file = %entry.display_path().display(), "shader replacement interface refused: {why}");
         }
     }
+    if vbuffer_without_counters() {
+        let mut selected = 0;
+        for entry in vbuffer {
+            match load_entry(&entry, VBUFFER_SUFFIX)
+                .and_then(|(key, variant)| select_vbuffer_variant(files.get_mut(&key), variant))
+            {
+                Ok(()) => selected += 1,
+                Err(why) => {
+                    refused += 1;
+                    tracing::warn!(file = %entry.display_path().display(), "VBuffer variant refused: {why}; kept the existing replacement");
+                }
+            }
+        }
+        tracing::info!(selected, "VBuffer replacements without diagnostic atomics");
+    }
     REFUSED.fetch_add(refused, Relaxed);
     tracing::info!(
         source,
@@ -498,6 +525,34 @@ fn assemble(source: &str, entries: Vec<SourceEntry>) -> Result<HashMap<(Replacem
         "shader replacements: loaded"
     );
     Ok(files)
+}
+
+fn vbuffer_bindings_match(base: &[Binding], variant: &[Binding]) -> bool {
+    let counter = |binding: &Binding| {
+        (6..=9).contains(&binding.kind)
+            && binding.space == 1
+            && binding.lower == u32::from(SLOT_RT_COUNTS)
+            && binding.upper == binding.lower
+    };
+    base.iter().any(counter)
+        && !variant.iter().any(counter)
+        && base.iter().filter(|binding| !counter(binding)).count() == variant.len()
+        && base.iter().filter(|binding| !counter(binding)).all(|binding| variant.contains(binding))
+}
+
+fn select_vbuffer_variant(base: Option<&mut File>, variant: File) -> Result<(), String> {
+    let base = base.ok_or("no accepted reference replacement")?;
+    if !base.views.iter().any(|view| view.positions)
+        || !vbuffer_bindings_match(&base.bindings, &variant.bindings)
+    {
+        return Err("the variant must keep the position views and drop only the diagnostic UAV".into());
+    }
+    base.path = variant.path;
+    base.bytes = variant.bytes;
+    base.digest_set = variant.digest_set;
+    // Keep the accepted reference bindings and sidecars. The host can bind
+    // the same root signature to both variants.
+    Ok(())
 }
 
 /// The file names of `paths` (those that are not valid Unicode left out).
@@ -644,9 +699,9 @@ fn parse_interface(text: &str) -> Result<Interface, String> {
 }
 
 /// One `.dxil` entry (from disk or embedded table): its key (hash, stage) and parsed [`File`].
-fn load_entry(entry: &SourceEntry) -> Result<((ReplacementHash, &'static str), File), String> {
+fn load_entry(entry: &SourceEntry, suffix: &str) -> Result<((ReplacementHash, &'static str), File), String> {
     let name = entry.file_name();
-    let Some((hash, stage, kind)) = key(name, ".dxil") else {
+    let Some((hash, stage, kind)) = key(name, suffix) else {
         return Err(
             "not named <16 lower-case hex digits>.<vertex|pixel|compute|mesh>.dxil (or .views, a declaration)".to_owned()
         );
@@ -1190,6 +1245,19 @@ mod tests {
         assert_eq!(parsed, hash);
         assert_eq!(stage, "compute");
         assert!(super::key("191ECAED66EEA3B1.compute.dxil", ".dxil").is_none());
+    }
+
+    #[test]
+    fn vbuffer_variant_must_drop_only_the_counter_binding() {
+        let counter = super::Binding { kind: 7, space: 1, lower: 252, upper: 252, structure: false };
+        let ray = super::Binding { kind: 4, space: 1, lower: 248, upper: 248, structure: true };
+        let pool = super::Binding { lower: 254, upper: 254, ..counter };
+        let base = [ray, pool, counter];
+        assert!(super::vbuffer_bindings_match(&base, &[pool, ray]));
+        assert!(!super::vbuffer_bindings_match(&base, &[ray]));
+        assert!(!super::vbuffer_bindings_match(&base, &base));
+        assert!(!super::vbuffer_bindings_match(&base, &[pool, pool]));
+        assert!(!super::vbuffer_bindings_match(&[pool, ray], &[pool, ray]));
     }
 
     #[test]

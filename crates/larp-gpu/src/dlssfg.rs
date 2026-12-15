@@ -504,9 +504,9 @@ pub(crate) struct Dispatched {
 
 /// Our copies of a frame's depth and motion vectors. Whoever names them in
 /// a list holds a share until the list has run.
-struct InputCopies {
-    depth: ID3D12Resource,
-    vectors: ID3D12Resource,
+pub(crate) struct InputCopies {
+    pub(crate) depth: ID3D12Resource,
+    pub(crate) vectors: ID3D12Resource,
     /// Width, height and format of the title's two textures.
     made_for: [(u64, u32, i32); 2],
 }
@@ -783,8 +783,9 @@ pub(crate) fn submitted(lists: &[This]) {
 /// jitter, a reset, the flags, and the camera as world-to-view and view-to-clip matrices (row vectors, row-major), if
 /// the title's record is its camera. Ported from MrEikka/jaxe via iceboerg00/larp-amd (GPL-3.0-or-later).
 pub(crate) struct XefgInputs {
-    pub(crate) depth: ID3D12Resource,
-    pub(crate) vectors: ID3D12Resource,
+    // The slot lease, not merely two COM references. copy_slot_idle
+    // must see the consumer until its tag list retires.
+    pub(crate) copies: Arc<InputCopies>,
     pub(crate) depth_size: [u32; 2],
     pub(crate) vectors_size: [u32; 2],
     pub(crate) vectors_scale: [f32; 2],
@@ -796,12 +797,25 @@ pub(crate) struct XefgInputs {
     pub(crate) camera: Option<([[f32; 4]; 4], [[f32; 4]; 4])>,
 }
 
+fn valid_fg_extents(sizes: [[u32; 2]; 2], allocation: [(u64, u32, i32); 2]) -> bool {
+    sizes.into_iter().zip(allocation).all(|([x, y], (width, height, _))| {
+        x > 0 && y > 0 && u64::from(x) <= width && y <= height
+    })
+}
+
+#[test]
+fn separate_depth_and_motion_extents() {
+    let allocation = [(1712, 960, 0), (2560, 1440, 0)];
+    assert!(valid_fg_extents([[1712, 960], [2560, 1440]], allocation));
+    assert!(!valid_fg_extents([[2560, 1440], [1712, 960]], allocation));
+    assert!(!valid_fg_extents([[1712, 960], [0, 1440]], allocation));
+}
+
 /// The inputs of the last frame submitted, taken. Our copies rest in [`INPUT_REST`] between lists.
 pub(crate) fn take_for_xefg() -> Option<XefgInputs> {
     let i = held(&SUBMITTED).take()?;
-    if ![i.render, i.vectors_size].into_iter().zip(i.copies.made_for).all(|([x, y], (width, height, _))| {
-        x > 0 && y > 0 && u64::from(x) <= width && y <= height
-    }) {
+    if !valid_fg_extents([i.render, i.vectors_size], i.copies.made_for) {
+        tracing::warn!(depth=?i.render, vectors=?i.vectors_size, allocated=?i.copies.made_for, "XeSS FG: invalid input extent");
         return None;
     }
     let camera = i
@@ -810,8 +824,7 @@ pub(crate) fn take_for_xefg() -> Option<XefgInputs> {
         .and_then(|c| View::of(c, &i))
         .map(|v| (single(&v.from_world), single(&v.to_clip)));
     Some(XefgInputs {
-        depth: i.copies.depth.clone(),
-        vectors: i.copies.vectors.clone(),
+        copies: i.copies,
         depth_size: i.render,
         vectors_size: i.vectors_size,
         vectors_scale: i.vectors_scale,
@@ -1796,7 +1809,7 @@ fn give_up(generator: Generator, why: std::fmt::Arguments) {
 }
 
 /// Inputs gathered so far are let go: no present takes them.
-fn forget_inputs() {
+pub(crate) fn forget_inputs() {
     held(&PENDING).clear();
     PENDING_ANY.store(false, Relaxed);
     *held(&SUBMITTED) = None;

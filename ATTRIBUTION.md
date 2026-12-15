@@ -10,6 +10,12 @@ Key upstream projects include [larp](https://github.com/larpcity/larp), [larp-am
 and [mimalloc](https://github.com/microsoft/mimalloc). For the full set of projects, contributors, commit-specific
 attributions and bundled component agreements, see the preserved [NOTICE](NOTICE) and license files.
 
+The diagnostic-free VBuffer variants follow SKUZA's [VODKA shader-counter policy](https://git.gtahub.st/github/skuza-oss--vodka/src/commit/18918459d5c196a6a7704b281de2ac7b06334567).
+The integer-lowering experiment adapts vezlin1's [DXIL bitfield extraction](https://github.com/larpcity/larp/pull/5516)
+and Bud-Open's [static descriptor-table bases](https://github.com/larpcity/larp/pull/2805), also combined in
+[Androtim's MiniXS Wave 4A checkpoint](https://github.com/Androtim/MiniXS/commit/1aa5d77).
+These contributions and their RDNA Native adaptations are available under GPL-3.0-or-later.
+
 RDNA Native modifications include the project metadata and packaging, default DLL-loading policy, independent
 cache settings, and the published flight hazard snapshots. The inherited implementation remains attributable to
 its contributors.

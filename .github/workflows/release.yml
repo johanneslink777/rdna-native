@@ -18,6 +18,8 @@ jobs:
   build:
     runs-on: windows-latest
     timeout-minutes: 50
+    outputs:
+      release_tag: ${{ steps.package.outputs.release_tag }}
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
         with:
@@ -52,34 +54,68 @@ jobs:
           RDNA_GIT_SHA: ${{ github.sha }}
         shell: pwsh
         run: .\scripts\Dev.ps1 Test -Release -DxcPath $env:DXC
+      - name: Test the standalone launcher
+        run: cargo test --locked --release --manifest-path apps/launcher/Cargo.toml --target x86_64-pc-windows-msvc --target-dir target/launcher
+      - name: Build the standalone launcher
+        run: cargo build --locked --release --manifest-path apps/launcher/Cargo.toml --target x86_64-pc-windows-msvc --target-dir target/launcher
       - name: Verify and package
+        id: package
         shell: pwsh
         run: |
+          $ErrorActionPreference = 'Stop'
           $exe = 'target/x86_64-pc-windows-msvc/release/RDNANative.exe'
+          $launcher = 'target/launcher/x86_64-pc-windows-msvc/release/RDNANativeLauncher.exe'
           python scripts/verify_windows.py $exe
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          $version = & $exe --version
-          if ($LASTEXITCODE -ne 0 -or $version -notmatch '^RDNANative [0-9]+\.[0-9]+\.[0-9]+-alpha\b') {
-            throw "Unexpected version: $version"
+          function Read-Version([string]$Path) {
+            $info = [Diagnostics.ProcessStartInfo]::new((Resolve-Path -LiteralPath $Path).Path)
+            $info.UseShellExecute = $false
+            $info.CreateNoWindow = $true
+            $info.RedirectStandardOutput = $true
+            $info.ArgumentList.Add('--version')
+            $process = [Diagnostics.Process]::Start($info)
+            $output = $process.StandardOutput.ReadToEnd().Trim()
+            $process.WaitForExit()
+            if ($process.ExitCode -ne 0) { throw "Version check failed for $Path" }
+            $output
           }
-          if ($env:GITHUB_REF_TYPE -eq 'tag' -and !$version.Contains($env:GITHUB_REF_NAME.TrimStart('v'))) {
+          $version = Read-Version $exe
+          if ($version -notmatch '^RDNANative ([0-9]+\.[0-9]+\.[0-9]+-alpha)\s') {
+            throw "Unexpected runtime version: $version"
+          }
+          $packageVersion = $Matches[1]
+          $releaseTag = "v$packageVersion"
+          $launcherVersion = Read-Version $launcher
+          if ($launcherVersion -ne "RDNA Native Launcher $packageVersion") {
+            throw "Launcher and runtime versions disagree: $launcherVersion"
+          }
+          if ($env:GITHUB_REF_TYPE -eq 'tag' -and $env:GITHUB_REF_NAME -ne $releaseTag) {
             throw "Tag and executable versions disagree: $version"
           }
-          New-Item -ItemType Directory dist | Out-Null
-          Copy-Item $exe,LICENSE,NOTICE,ATTRIBUTION.md dist
-          $hash = (Get-FileHash $exe -Algorithm SHA256).Hash.ToLowerInvariant()
-          "$hash  RDNANative.exe" | Set-Content dist/RDNANative.exe.sha256 -Encoding ascii
-          Compress-Archive 'dist/*' 'RDNA-Native-Windows-x64.zip'
+          "release_tag=$releaseTag" >> $env:GITHUB_OUTPUT
+          New-Item -ItemType Directory dist,dist/stable | Out-Null
+          Copy-Item -LiteralPath $launcher,LICENSE,NOTICE,ATTRIBUTION.md -Destination dist
+          Copy-Item -LiteralPath $exe -Destination dist/stable
+          Copy-Item -LiteralPath 'apps/launcher/assets/inter/LICENSE.txt' -Destination 'dist/Inter-OFL.txt'
+          $checksums = foreach ($path in 'RDNANativeLauncher.exe','stable/RDNANative.exe') {
+            $hash = (Get-FileHash -LiteralPath "dist/$path" -Algorithm SHA256).Hash.ToLowerInvariant()
+            "$hash  $path"
+          }
+          $checksums | Set-Content -LiteralPath dist/SHA256SUMS.txt -Encoding ascii
+          $archive = 'RDNA-Native-Windows-x64.zip'
+          Compress-Archive 'dist/*' $archive
+          $hash = (Get-FileHash -LiteralPath $archive -Algorithm SHA256).Hash.ToLowerInvariant()
+          "$hash  $archive" | Set-Content -LiteralPath "$archive.sha256" -Encoding ascii
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: RDNA-Native-Windows-x64-${{ github.sha }}
           path: |
             RDNA-Native-Windows-x64.zip
-            dist/RDNANative.exe.sha256
+            RDNA-Native-Windows-x64.zip.sha256
           if-no-files-found: error
 
   publish:
-    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
+    if: github.event_name == 'push' && (startsWith(github.ref, 'refs/tags/v') || startsWith(github.event.head_commit.message, 'Release RDNA Native v'))
     needs: build
     runs-on: ubuntu-latest
     permissions:
@@ -88,13 +124,14 @@ jobs:
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
         with:
           name: RDNA-Native-Windows-x64-${{ github.sha }}
-      - name: Publish tagged alpha
+      - name: Publish Windows alpha
         env:
           GH_TOKEN: ${{ github.token }}
+          RELEASE_TAG: ${{ needs.build.outputs.release_tag }}
         run: |
-          if gh release view "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+          if gh release view "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
             exit 0
           fi
-          gh release create "$GITHUB_REF_NAME" RDNA-Native-Windows-x64.zip dist/RDNANative.exe.sha256 \
-            --repo "$GITHUB_REPOSITORY" --verify-tag --prerelease --title "RDNA Native $GITHUB_REF_NAME" \
-            --notes 'Experimental D3D12 alpha. Source is available at this tag under GPL-3.0-or-later. Includes the standalone runtime, license, attribution and SHA-256. No commercial title content or vendor SDK DLLs are bundled.'
+          gh release create "$RELEASE_TAG" RDNA-Native-Windows-x64.zip RDNA-Native-Windows-x64.zip.sha256 \
+            --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --prerelease --title "RDNA Native $RELEASE_TAG" \
+            --notes 'Windows x64 alpha with the RDNA Native Launcher and runtime. Extract the complete ZIP and open RDNANativeLauncher.exe. Review the setup guide for vendor dependencies and a compatible title installation.'

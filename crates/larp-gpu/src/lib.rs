@@ -150,7 +150,7 @@ mod writers;
 
 pub use host::{
     WindowMessageHandler, alt_enter, dispatch_presenter_message, on_every_report, on_failure,
-    on_frame_thread, on_presenter_message, on_report, set_borderless,
+    on_frame_thread, on_presenter_message, on_report, set_borderless, shutdown_xess_presenter,
 };
 pub use overlay::perf::set_build_label;
 pub use output_mode::set_present_size;

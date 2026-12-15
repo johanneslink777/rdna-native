@@ -1,8 +1,13 @@
 # Releases
 
-Public Windows x64 alpha releases are published on [GitHub Releases](https://github.com/johanneslink777/rdna-native/releases).
-Each contains `RDNANative.exe`, `RDNANative.exe.sha256`, and the corresponding license and attribution.
-Use `Get-FileHash .\RDNANative.exe -Algorithm SHA256` to verify the unpacked executable.
+Download Windows x64 alpha releases from [GitHub Releases](https://github.com/johanneslink777/rdna-native/releases).
 
-The [source tag and Windows build instructions](build-and-setup.md) allow independent builds.
-See the [changelog](../CHANGELOG.md) for release changes.
+The ZIP contains the launcher in its root and the runtime in the `stable` subfolder. It includes license and attribution files, the Inter font license and per-executable checksums. Extract both programs together and use the launcher’s **Settings** page to configure vendor components and a compatible title installation.
+
+In PowerShell, compare the ZIP hash against the published `.sha256` file.
+
+```powershell
+Get-FileHash .\RDNA-Native-Windows-x64.zip -Algorithm SHA256
+```
+
+See [Build and setup](build-and-setup.md) for independent builds and [Changelog](../CHANGELOG.md) for release changes.

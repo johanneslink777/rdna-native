@@ -110,6 +110,9 @@ pub(crate) const HEIGHT: usize = 9;
 /// The glyph of `c` as rows of bits (bit 4 the left column), a box for
 /// what the font does not have.
 fn rows(c: char) -> [u8; HEIGHT] {
+    if c == '●' {
+        return [0, 0x0E, 0x1F, 0x1F, 0x1F, 0x0E, 0, 0, 0];
+    }
     let code = c as u32;
     if !(0x20..0x7F).contains(&code) {
         return [0x1F, 0x11, 0x11, 0x11, 0x11, 0x11, 0x1F, 0, 0];

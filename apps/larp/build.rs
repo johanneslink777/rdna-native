@@ -133,10 +133,10 @@ fn dxc() -> PathBuf {
 
 /// One file compiled; written beside the output and renamed, so a reader
 /// never sees half a file, and on failure the old output stays.
-fn compile(dxc: &Path, from: &Path, to: &Path, profile: &str) -> Result<(), String> {
+fn compile(dxc: &Path, from: &Path, to: &Path, profile: &str, without_counters: bool) -> Result<(), String> {
     let part = to.with_extension("dxil.part");
-    let run = Command::new(dxc)
-        .args([
+    let mut command = Command::new(dxc);
+    command.args([
             "-nologo",
             "-T",
             profile,
@@ -146,7 +146,11 @@ fn compile(dxc: &Path, from: &Path, to: &Path, profile: &str) -> Result<(), Stri
             "2021",
             "-O3",
             "-Qstrip_reflect",
-        ])
+        ]);
+    if without_counters {
+        command.args(["-D", "RDNA_VBUFFER_NO_COUNTERS=1"]);
+    }
+    let run = command
         .arg(from)
         .arg("-Fo")
         .arg(&part)
@@ -186,6 +190,15 @@ fn copy_if_newer(from: &Path, to: &Path) -> Result<(), String> {
 }
 
 fn replacements() {
+    // The visibility-buffer family shares the same position-counter ABI.
+    const VBUFFER: &[&str] = &[
+        "08e50a381bf0a55d.compute",
+        "0fa0a1fcb90a8d21.compute",
+        "381ef16494cc782d.compute",
+        "41d9434155880e8a.compute",
+        "6d7fe7745ab9c6d8.compute",
+        "8e5d070d8d4793ea.compute",
+    ];
     let repo = Path::new(env!("CARGO_MANIFEST_DIR")).join("..").join("..");
     let shaders = repo.join("shaders");
     let sources = shaders.join("replace");
@@ -207,7 +220,7 @@ fn replacements() {
         let mut include = None;
         newest_include(&shaders, &mut include);
         let mut failed: Vec<String> = Vec::new();
-        let mut jobs: Vec<(&Path, PathBuf, &'static str)> = Vec::new();
+        let mut jobs: Vec<(&Path, PathBuf, &'static str, bool)> = Vec::new();
         let mut embed_dxil: Vec<(PathBuf, String)> = Vec::new();
         for path in &files {
             let (Some(name), Some(kind)) = (
@@ -243,14 +256,18 @@ fn replacements() {
                 }
                 continue;
             }
-            let file_name = format!("{name}.dxil");
-            let to = out.join(&file_name);
-            let up_to_date =
-                modified(&to).is_some_and(|made| Some(made) >= from && Some(made) >= include);
-            if !up_to_date {
-                jobs.push((path.as_path(), to.clone(), profile));
+            let variants = if VBUFFER.contains(&name) { &[false, true][..] } else { &[false] };
+            for &without_counters in variants {
+                let suffix = if without_counters { ".vbuffer.dxil" } else { ".dxil" };
+                let file_name = format!("{name}{suffix}");
+                let to = out.join(&file_name);
+                let up_to_date =
+                    modified(&to).is_some_and(|made| Some(made) >= from && Some(made) >= include);
+                if !up_to_date {
+                    jobs.push((path.as_path(), to.clone(), profile, without_counters));
+                }
+                embed_dxil.push((to, file_name));
             }
-            embed_dxil.push((to, file_name));
         }
         if !jobs.is_empty() {
             let compiler = dxc();
@@ -259,9 +276,9 @@ fn replacements() {
             const HEAVY_SHADER_BYTES: u64 = 150 * 1024;
             let (serial_jobs, parallel_jobs_list): (Vec<_>, Vec<_>) = jobs
                 .into_iter()
-                .partition(|(from, _, _)| std::fs::metadata(from).is_ok_and(|m| m.len() > HEAVY_SHADER_BYTES));
-            for (from, to, profile) in serial_jobs {
-                if let Err(e) = compile(&compiler, from, &to, profile) {
+                .partition(|(from, _, _, _)| std::fs::metadata(from).is_ok_and(|m| m.len() > HEAVY_SHADER_BYTES));
+            for (from, to, profile, without_counters) in serial_jobs {
+                if let Err(e) = compile(&compiler, from, &to, profile, without_counters) {
                     failed.push(e);
                 }
             }
@@ -274,10 +291,10 @@ fn replacements() {
                         scope.spawn(|| {
                             loop {
                                 let index = next.fetch_add(1, Ordering::Relaxed);
-                                let Some(&(from, ref to, profile)) = parallel_jobs_list.get(index) else {
+                                let Some(&(from, ref to, profile, without_counters)) = parallel_jobs_list.get(index) else {
                                     break;
                                 };
-                                if let Err(e) = compile(&compiler, from, to, profile) {
+                                if let Err(e) = compile(&compiler, from, to, profile, without_counters) {
                                     compile_failed.lock().unwrap().push((index, e));
                                 }
                             }

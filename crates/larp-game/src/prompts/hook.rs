@@ -135,7 +135,7 @@ fn warn_once(warning: Warning) {
 }
 
 /// Redrawn variants of one icon movie, indexed by [`Style`] (`[Xbox, KeyCaps, PlayStation]`).
-type Variants = [Option<&'static [u8]>; 3];
+type Variants = [Option<&'static [u8]>; 4];
 
 /// A movie the store handed over and our redrawn copies of it.
 struct Drawn {
@@ -389,12 +389,15 @@ fn redrawn(original: Box<[u8]>) -> Option<Variants> {
     let styles: &[Style] = match MODE.get().copied() {
         Some(Mode::Fixed(Style::Xbox)) => return None,
         Some(Mode::Fixed(Style::PlayStation)) => &[Style::PlayStation],
+        Some(Mode::Dynamic(_)) if super::DRIVER_KEYS.get().is_some() =>
+            &[Style::KeyCaps, Style::PlayStation, Style::Driver],
         Some(Mode::Dynamic(_)) => &[Style::KeyCaps, Style::PlayStation],
+        Some(Mode::Fixed(Style::Driver)) => &[Style::Driver],
         Some(Mode::Fixed(Style::KeyCaps)) | None => &[Style::KeyCaps],
     };
     let fonts = OnceCell::new();
     let glyph = |character| fonts.get_or_init(Fonts::open).glyph(character);
-    let mut drawn: [Option<Vec<u8>>; 3] = [None, None, None];
+    let mut drawn: [Option<Vec<u8>>; 4] = [None, None, None, None];
     let mut warning = Warning::NothingDrawn;
     for &style in styles {
         match style.redraw(&original, &glyph) {
@@ -416,7 +419,7 @@ fn redrawn(original: Box<[u8]>) -> Option<Variants> {
         for (idx, variant) in redrawn.iter().enumerate() {
             if let Some(bytes) = variant {
                 match Style::from_u8(idx as u8) {
-                    Style::KeyCaps => tracing::info!(
+                    Style::KeyCaps | Style::Driver => tracing::info!(
                         bytes = bytes.len(),
                         "prompts: key caps drawn into the icon movie"
                     ),
@@ -433,6 +436,7 @@ fn redrawn(original: Box<[u8]>) -> Option<Variants> {
                 &orig,
                 redrawn[Style::KeyCaps as usize],
                 redrawn[Style::PlayStation as usize],
+                redrawn[Style::Driver as usize],
             );
         }
         return Some(redrawn);
@@ -535,7 +539,7 @@ fn serve(title: &Title, out: *mut UiString, name: UiString, memory: &InMemory) {
     unsafe { (title.assign_string)(out, text.as_ptr()) };
     if mark_pair_once(&SERVED_LOGGED, memory.tag, &format!("{}:{name_str}", style as u8)) {
         match style {
-            Style::KeyCaps => {
+            Style::KeyCaps | Style::Driver => {
                 tracing::info!(
                     tag = memory.tag,
                     name = name_str,

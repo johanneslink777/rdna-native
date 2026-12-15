@@ -1,0 +1,24 @@
+[package]
+name = "rdna-native-launcher"
+version = "0.1.1-alpha"
+edition = "2024"
+rust-version = "1.92"
+license = "GPL-3.0-or-later"
+publish = false
+
+[[bin]]
+name = "RDNANativeLauncher"
+path = "src/main.rs"
+
+[workspace]
+
+[dependencies]
+anyhow = "1.0"
+csv = "1.4"
+eframe = { version = "=0.34.3", default-features = false, features = ["accesskit", "default_fonts", "glow"] }
+rfd = { version = "=0.18.0", default-features = false }
+serde = { version = "1.0", features = ["derive"] }
+serde_json = "1.0"
+sha2 = "0.10"
+windows = { version = "0.62.2", features = ["Win32_Graphics_Direct3D", "Win32_Graphics_Direct3D12", "Win32_Graphics_Dxgi", "Win32_Graphics_Dxgi_Common", "Win32_System_Registry", "Win32_System_SystemInformation"] }
+windows-sys = { version = "0.61.2", features = ["Win32_Storage_FileSystem","Win32_System_Time","Win32_System_Diagnostics_ToolHelp","Win32_Foundation"] }

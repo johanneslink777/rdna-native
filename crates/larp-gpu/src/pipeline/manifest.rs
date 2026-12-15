@@ -50,7 +50,7 @@ const MAX_MANIFEST_BYTES: u64 = 64 << 20;
 
 /// Variables of these names change nothing a blob's name follows from:
 /// runtime knobs, logging and this switch itself.
-const RUNTIME_ONLY: [&str; 18] = [
+const RUNTIME_ONLY: [&str; 19] = [
     "LARP_PRELOAD",
     "LARP_KEEP_GRAPHICS_PIPELINES",
     "LARP_KEEP_DRAWN_PIPELINES",
@@ -69,6 +69,7 @@ const RUNTIME_ONLY: [&str; 18] = [
     "LARP_TRACY_WAIT",
     "LARP_DYNAMIC_VRAM",
     "LARP_WARM_MANIFEST",
+    "LARP_WC_MIP_READS",
 ];
 /// Nor do those with these prefixes.
 const RUNTIME_ONLY_PREFIXES: [&str; 3] = ["LARP_PRELOAD_", "LARP_LOG_", "LARP_CAPTURE_"];
@@ -462,7 +463,7 @@ struct Parts {
     samplers: &'static [u8],
     /// The loaded D3D12 runtime's modules: path, size and time.
     modules: [Vec<u8>; 2],
-    /// The `LARP_` and `VKD3D_` variables that may change a description.
+    /// Environment variables that may change a shader or pipeline description.
     env: Vec<(Vec<u8>, Vec<u8>)>,
 }
 
@@ -621,7 +622,10 @@ fn module(name: &str) -> Vec<u8> {
 /// Whether the variable `key` may change what a pipeline is described as.
 fn affects_blobs(key: &OsStr) -> bool {
     let key = key.to_string_lossy().to_ascii_uppercase();
-    (key.starts_with("LARP_") || key.starts_with("VKD3D_"))
+    (key.starts_with("LARP_")
+        || key.starts_with("VKD3D_")
+        || larp_shader::SWITCHES.contains(&key.as_str())
+        || key == "RDNA_VBUFFER_NO_COUNTERS")
         && !RUNTIME_ONLY.contains(&key.as_str())
         && !RUNTIME_ONLY_PREFIXES.iter().any(|prefix| key.starts_with(prefix))
 }
@@ -695,7 +699,8 @@ mod tests {
             "LARP_SCREENSHOT_DIR", "LARP_TRACY_FINE", "LARP_TRACY_WAIT", "LARP_DYNAMIC_VRAM",
             "LARP_WARM_MANIFEST", "larp_log", "PATH", "LARPX", "LARP_SHADER_REPLACE",
             "LARP_NVIDIA_SHADOW_REPLACE", "VKD3D_CONFIG", "LARP_PRELOADX", "LARP_CAPTUREX",
-            "Larp_Pipeline_Blobs",
+            "Larp_Pipeline_Blobs", "LARP_WC_MIP_READS",
+            "RDNA_NATIVE_INTEGER_LOWERING", "RDNA_VBUFFER_NO_COUNTERS", "RDNA2_HAZARD_INDEX",
         ];
         let env = blob_env(vars.iter().rev().map(|k| (OsString::from(k), OsString::from("v"))));
         let names: Vec<&[u8]> = env.iter().map(|(k, _)| k.as_slice()).collect();
@@ -707,6 +712,8 @@ mod tests {
                 b"LARP_PRELOADX",
                 b"LARP_SHADER_REPLACE",
                 b"Larp_Pipeline_Blobs",
+                b"RDNA_NATIVE_INTEGER_LOWERING",
+                b"RDNA_VBUFFER_NO_COUNTERS",
                 b"VKD3D_CONFIG",
             ]
         );
@@ -741,6 +748,7 @@ mod tests {
             "LARP_SHADER_REPLACE",
             "LARP_NVIDIA_SHADOW_REPLACE",
             "LARP_PIPELINE_BLOBS",
+            "RDNA_VBUFFER_NO_COUNTERS",
         ]);
         for input in inputs {
             assert!(affects_blobs(OsStr::new(input)), "{input} is left out of the identity");
